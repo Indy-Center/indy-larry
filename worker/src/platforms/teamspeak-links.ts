@@ -92,7 +92,7 @@ export async function confirmTsLink(env: RoleSyncEnv, cid: number, token: string
 }
 
 /** Whether a member other than this CID already holds the UID (identity's `teamspeak_uid` lookup). */
-export async function heldByAnother(env: RoleSyncEnv, cid: number, uid: string): Promise<boolean> {
+async function heldByAnother(env: RoleSyncEnv, cid: number, uid: string): Promise<boolean> {
   const holder = await findByTeamspeakUid(env, uid);
   return !!holder && holder.cid !== cid;
 }
@@ -102,7 +102,7 @@ export async function heldByAnother(env: RoleSyncEnv, cid: number, uid: string):
  * its managed groups first, the UID is written to identity, and the member's sync is queued. `taken` when
  * someone linked the UID between the check and the write, `sign-in` when identity has no user for the CID.
  */
-export async function writeTeamSpeakLink(env: RoleSyncEnv, mode: Mode, cid: number, user: IdentityUser, uid: string): Promise<'written' | 'taken' | 'sign-in'> {
+async function writeTeamSpeakLink(env: RoleSyncEnv, mode: Mode, cid: number, user: IdentityUser, uid: string): Promise<'written' | 'taken' | 'sign-in'> {
   if (user.teamspeakUid && user.teamspeakUid !== uid) await removeManagedGroups(env, mode, user.teamspeakUid);
   try {
     if (!(await writeTeamspeakUid(env, cid, uid))) return 'sign-in';
