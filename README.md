@@ -140,7 +140,7 @@ Make the channel private to staff, and give the bot **View Channel** and **Send 
 
 ### Roles and channels
 
-This section covers two things callers can ask of Larry: keeping who holds a role in step (`syncRoles()`, `deleteRoles()`; it doesn't know what the role is for), and posting to a channel by ID (`sendToChannel()`, `enqueueToChannel()`). Larry makes no private channels on request: the group sync makes a group's room (Role sync, below).
+This section covers two things callers can ask of Larry: keeping who holds a role in step (`syncRoles()`, `deleteRoles()`; it doesn't know what the role is for), and posting to a channel by ID (`sendToChannel()`, `enqueueToChannel()`). Larry makes no private channels on request: the [group sync](#group-sync) makes a group's room.
 
 ```ts
 // Roles: who holds which.
