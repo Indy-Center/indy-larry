@@ -213,6 +213,13 @@ describe("teamspeak-bot's routes", () => {
       expect((await post(path, { max: 1 })).status, path).toBe(404);
     }
   });
+
+  it('has no seed route: POST /teamspeak/seed answers 404, with either bot\'s secret or none', async () => {
+    const body = { rows: [], dryRun: true };
+    for (const secret of [TS_SECRET, env.BOT_EVENTS_SECRET, null]) {
+      expect((await post('/teamspeak/seed', body, secret)).status, String(secret)).toBe(404);
+    }
+  });
 });
 
 describe('the teamspeak-results consumer', () => {

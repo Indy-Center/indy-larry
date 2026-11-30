@@ -1,13 +1,13 @@
 import { WorkerEntrypoint } from 'cloudflare:workers';
-import type { ChannelEdit, ChannelIdSend, ChannelSend, MessageRef, ChannelsSync, DeleteRequest, DirectSend, GroupPost, LarryRpc, MemberRole, RolesSync } from './client/api';
+import type { ChannelEdit, ChannelIdSend, ChannelSend, MessageRef, DeleteRequest, DirectSend, GroupPost, LarryRpc, RolesSync } from './client/api';
 import { describeError, ErrorReport } from './errors';
-import { deleteChannels, prepareChannelIdSend, syncChannels } from './managed-channels';
+import { prepareChannelIdSend } from './managed-channels';
 import { postToGroup } from './group-rpc';
 import { getGroupStatus } from './groups';
 import { linkDiscord } from './platforms/discord';
 import { confirmTsLink } from './platforms/teamspeak-links';
 import { consumeRoleSync, getLinks, startRoleSync, syncMembers, unlink, type RoleSyncEnv, type RoleSyncMessage } from './role-sync';
-import { deleteRoles, prepareMemberRole, setMemberRole, syncRoles } from './roles';
+import { deleteRoles, syncRoles } from './roles';
 import { handleFetch, type RoutesEnv } from './routes';
 import { consume, deleteNow, editNow, enqueue, enqueueDelete, enqueueEdit, sendJob, sendNow, SetupFaultError, type QueueJob, type SendEnv } from './send';
 import { consumeTeamSpeakResults } from './teamspeak-routes';
@@ -40,7 +40,7 @@ type Env = SendEnv & RoleSyncEnv & RoutesEnv;
 
 /**
  * Larry's Worker. Other Workers reach these methods over a service binding. The fetch handler is
- * only for the bots on the VPS and the cutover's seed script (routes.ts). The cron runs the role sync (role-sync.ts).
+ * only for the bots on the VPS (routes.ts). The cron runs the role sync (role-sync.ts).
  */
 export default class Larry extends WorkerEntrypoint<Env> implements LarryRpc {
   send(request: ChannelSend) {
@@ -79,26 +79,8 @@ export default class Larry extends WorkerEntrypoint<Env> implements LarryRpc {
     return reported(this.env, this.ctx, 'syncRoles()', () => syncRoles(this.env, request));
   }
 
-  syncChannels(request: ChannelsSync) {
-    return reported(this.env, this.ctx, 'syncChannels()', () => syncChannels(this.env, request));
-  }
-
-  setMemberRole(request: MemberRole) {
-    return reported(this.env, this.ctx, 'setMemberRole()', () => setMemberRole(this.env, request));
-  }
-
-  enqueueMemberRole(request: MemberRole) {
-    return reported(this.env, this.ctx, 'enqueueMemberRole()', async () => {
-      await this.env.LARRY_QUEUE.send(await prepareMemberRole(this.env, request));
-    });
-  }
-
   deleteRoles(request: DeleteRequest) {
     return reported(this.env, this.ctx, 'deleteRoles()', () => deleteRoles(this.env, request));
-  }
-
-  deleteChannels(request: DeleteRequest) {
-    return reported(this.env, this.ctx, 'deleteChannels()', () => deleteChannels(this.env, request));
   }
 
   sendToChannel(request: ChannelIdSend) {
@@ -162,7 +144,7 @@ export default class Larry extends WorkerEntrypoint<Env> implements LarryRpc {
     return reported(this.env, this.ctx, 'Queue consumer', (report) => consume(batch as MessageBatch<QueueJob>, this.env, (text) => report.add(text)));
   }
 
-  /** The HTTP routes: `POST /bot/events` from larry's bot, teamspeak-bot's `/teamspeak/...` and the seed (routes.ts). */
+  /** The HTTP routes: `POST /bot/events` from larry's bot, teamspeak-bot's `/teamspeak/...` (routes.ts). */
   fetch(request: Request) {
     return reported(this.env, this.ctx, "Bots' routes", () => handleFetch(request, this.env));
   }
