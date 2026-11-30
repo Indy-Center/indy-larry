@@ -1,11 +1,11 @@
 import { parseChannels } from './channels';
-import type { ChannelIdSend, ChannelSyncResult, ChannelsResult, ChannelsSync, DeleteRequest, DeleteResult, Deletion, ManagedChannel } from './client/api';
-import { checkIds, discord, guildId, MAX_NAME_LENGTH, SNOWFLAKE, type GuildEnv } from './discord';
+import type { ChannelIdSend } from './client/api';
+import { discord, guildId, MAX_NAME_LENGTH, SNOWFLAKE, type GuildEnv } from './discord';
 import { checkMessage, type Job } from './send';
 
 /**
  * Channels Larry looks after: private text channels under a category named in CHANNEL_CATEGORIES.
- * syncChannels() finds each one or creates it; sendToChannel()/enqueueToChannel() post to one by ID.
+ * The group sync finds or creates them (placeChannel()); sendToChannel()/enqueueToChannel() post to one by ID.
  * It knows nothing about what a channel is for.
  *
  * The bot needs Manage Channels. A caller can only reach categories in the setting, so this isn't a
@@ -39,73 +39,6 @@ export function channelName(name: string): string {
 /** CHANNEL_CATEGORIES, "training:111, events:222", as name -> category ID. Same format as SEND_CHANNELS. */
 export function categories(env: Pick<GuildEnv, 'CHANNEL_CATEGORIES'>): Map<string, string> {
   return parseChannels(env.CHANNEL_CATEGORIES);
-}
-
-/** Check a request before anything is asked of Discord. Throws on the first thing wrong. */
-export function checkChannels(env: Pick<GuildEnv, 'CHANNEL_CATEGORIES'>, request: ChannelsSync): ManagedChannel[] {
-  if (!request || !Array.isArray(request.channels)) throw new Error('Expected { channels: [...] }');
-  const known = categories(env);
-  const keys = new Set<string>();
-  const names = new Set<string>();
-
-  for (const channel of request.channels) {
-    if (!channel?.key || typeof channel.key !== 'string') throw new Error('Every channel needs a key');
-    if (keys.has(channel.key)) throw new Error(`Channel "${channel.key}" is listed twice`);
-    keys.add(channel.key);
-
-    if (!known.has(channel.category)) {
-      throw new Error(`Unknown category "${channel.category}". Known categories: ${[...known.keys()].join(', ') || 'none'}`);
-    }
-    const name = channelName(channel.name ?? '');
-    if (!name) throw new Error(`Channel "${channel.key}" needs a name`);
-    const place = `${channel.category}/${name}`;
-    if (names.has(place)) throw new Error(`Two entries ask for the channel "${name}" in "${channel.category}"`);
-    names.add(place);
-
-    if (channel.id != null && !SNOWFLAKE.test(channel.id)) throw new Error(`Channel "${channel.key}": "${channel.id}" isn't a Discord ID`);
-    // A channel nobody is allowed into is a mistake, not a request.
-    if (!Array.isArray(channel.visibleTo) || channel.visibleTo.length === 0) throw new Error(`Channel "${channel.key}" must be visible to at least one role`);
-    for (const id of channel.visibleTo) {
-      if (typeof id !== 'string' || !SNOWFLAKE.test(id)) throw new Error(`Channel "${channel.key}": "${id}" isn't a Discord role ID`);
-    }
-  }
-  return request.channels;
-}
-
-/** RPC: find each channel or create it, and say which. */
-export async function syncChannels(env: GuildEnv, request: ChannelsSync): Promise<ChannelsResult> {
-  const guild = guildId(env);
-  const wantedChannels = checkChannels(env, request);
-  const known = categories(env);
-  const dryRun = request.dryRun === true;
-  const token = env.DISCORD_TOKEN;
-
-  const [channels, me] = await Promise.all([
-    discord<DiscordChannel[]>(token, 'GET', `/guilds/${guild}/channels`),
-    discord<{ id: string }>(token, 'GET', '/users/@me'),
-  ]);
-  const place: ChannelPlace = { token, guild, me: me.id, channels };
-
-  const results: ChannelSyncResult[] = [];
-
-  for (const wanted of wantedChannels) {
-    const name = channelName(wanted.name);
-    const result: ChannelSyncResult = { key: wanted.key, channelId: null, channelName: name, channel: 'found' };
-    results.push(result);
-
-    try {
-      const placed = await placeChannel(place, { categoryId: known.get(wanted.category)!, id: wanted.id, name, rename: wanted.rename, visibleTo: wanted.visibleTo }, { dryRun });
-      result.channelId = placed.channelId;
-      result.channelName = placed.channelName;
-      result.channel = placed.outcome === 'renamed' ? 'found' : placed.outcome;
-      if (placed.renamedFrom !== undefined) result.renamedFrom = placed.renamedFrom;
-    } catch (error) {
-      result.error = error instanceof Error ? error.message : String(error);
-      console.error(`Channel "${wanted.key}" could not be synced: ${result.error}`);
-    }
-  }
-
-  return { dryRun, channels: results };
 }
 
 /** The server's channels as read once, and who Larry is there. A channel placeChannel() creates is added to `channels`. */
@@ -161,45 +94,6 @@ export async function placeChannel(place: ChannelPlace, wanted: WantedChannel, {
   );
   channels.push(created);
   return { channelId: created.id, channelName: created.name, outcome: 'created' };
-}
-
-/** RPC: delete channels, and every message in them. One that is already gone counts as done. */
-export async function deleteChannels(env: GuildEnv, request: DeleteRequest): Promise<DeleteResult> {
-  const guild = guildId(env);
-  const ids = checkIds(request);
-  const dryRun = request.dryRun === true;
-  const token = env.DISCORD_TOKEN;
-  const allowed = new Set(categories(env).values());
-
-  const channels = ids.length > 0 ? await discord<DiscordChannel[]>(token, 'GET', `/guilds/${guild}/channels`) : [];
-  const deleted: Deletion[] = [];
-
-  for (const id of ids) {
-    const channel = channels.find((candidate) => candidate.id === id);
-    if (!channel) {
-      deleted.push({ id, outcome: 'gone' });
-      continue;
-    }
-    // The same fence as posting: only a text channel under a category Larry looks after.
-    if (channel.type !== GUILD_TEXT || !channel.parent_id || !allowed.has(channel.parent_id)) {
-      deleted.push({ id, outcome: 'would-delete', error: `#${channel.name} isn't a text channel under a category in CHANNEL_CATEGORIES` });
-      continue;
-    }
-    if (dryRun) {
-      deleted.push({ id, outcome: 'would-delete' });
-      continue;
-    }
-    try {
-      await discord(token, 'DELETE', `/channels/${id}`, undefined, 'Channel deleted by a caller');
-      deleted.push({ id, outcome: 'deleted' });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      console.error(`Channel ${id} could not be deleted: ${message}`);
-      deleted.push({ id, outcome: 'would-delete', error: message });
-    }
-  }
-
-  return { dryRun, deleted };
 }
 
 /**

@@ -1,6 +1,5 @@
 import { ButtonStyle, ComponentType, Routes, type APIAllowedMentions, type RESTPostAPIChannelMessageJSONBody } from 'discord-api-types/v10';
 import { parseChannels } from './channels';
-import { applyMemberRole } from './roles';
 import type { ChannelEdit, ChannelSend, DirectSend, LinkButton, MessageRef, Sent } from './client/api';
 
 const DISCORD_API = 'https://discord.com/api/v10';
@@ -61,14 +60,11 @@ export type Target = { channelId: string } | { userId: string };
  */
 export type Job = { target: Target; message: RESTPostAPIChannelMessageJSONBody; edit?: string };
 
-/** A checked role change for one person (roles.ts). The other thing larry-messages carries. */
-export type RoleJob = { memberRole: { guildId: string; userId: string; roleId: string; has: boolean } };
-
 /** A checked request to delete one message Larry posted. */
 export type DeleteJob = { deleteMessage: { channelId: string; messageId: string } };
 
-/** Anything on larry-messages. A body with neither `memberRole` nor `deleteMessage` is a message, as every body was before 1.1.0. */
-export type QueueJob = Job | RoleJob | DeleteJob;
+/** Anything on larry-messages. A body without `deleteMessage` is a message, as every body was before 1.1.0. */
+export type QueueJob = Job | DeleteJob;
 
 /** What Discord said to one attempt. */
 type Outcome =
@@ -301,12 +297,6 @@ export async function consume(batch: MessageBatch<QueueJob>, env: Pick<SendEnv, 
   const setupFaults: string[] = [];
 
   for (const message of batch.messages) {
-    if ('memberRole' in message.body) {
-      const fault = await consumeRoleJob(message as Message<RoleJob>, env.DISCORD_TOKEN, report);
-      if (fault) setupFaults.push(fault);
-      continue;
-    }
-
     if ('deleteMessage' in message.body) {
       const fault = await consumeDeleteJob(message as Message<DeleteJob>, env.DISCORD_TOKEN, report);
       if (fault) setupFaults.push(fault);
@@ -383,40 +373,4 @@ async function consumeDeleteJob(message: Message<DeleteJob>, token: string, repo
   message.ack();
   // A channel Larry cannot see or act in, or a bad token, is Larry's setup.
   return outcome.status === 401 || outcome.status === 403 || outcome.status === 404 ? reason : null;
-}
-
-/**
- * One queued role change, by the same rules as a message: retry what might pass, drop what won't.
- * Returns the reason when the refusal is Larry's own setup, for consume() to fail the run with.
- */
-async function consumeRoleJob(message: Message<RoleJob>, token: string, report: Report): Promise<string | null> {
-  const { memberRole } = message.body;
-  const what = `${memberRole.has ? 'Giving' : 'Taking'} role ${memberRole.roleId} ${memberRole.has ? 'to' : 'from'} user ${memberRole.userId}`;
-
-  let outcome: Awaited<ReturnType<typeof applyMemberRole>>;
-  try {
-    outcome = await applyMemberRole(token, memberRole);
-  } catch (error) {
-    console.warn(`${what} failed, retrying: ${String(error)}`);
-    retryLater(message, 10 * message.attempts, `${what} (${String(error)})`, report);
-    return null;
-  }
-
-  if (outcome.ok) {
-    message.ack();
-    return null;
-  }
-  if (outcome.status === 429 || outcome.status >= 500) {
-    retryLater(message, 10 * message.attempts, `${what} (Discord ${outcome.status})`, report);
-    return null;
-  }
-
-  const reason = `${what} was refused: ${outcome.error}; dropping it`;
-  console.error(reason);
-  // Someone who left the server isn't worth a report; anything else here is.
-  if (!outcome.notInServer) report(reason);
-  message.ack();
-  // Someone who isn't in the server is nobody's fault. Anything else here is permissions, the
-  // role's position or a role that has gone: Larry's setup, or the caller's stale ID.
-  return outcome.notInServer ? null : reason;
 }

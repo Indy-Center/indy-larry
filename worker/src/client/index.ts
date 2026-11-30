@@ -1,12 +1,9 @@
-// Public types of @indy-center/indy-larry-worker 1.4.0.
+// Public types of @indy-center/indy-larry-worker 2.0.0.
 export type {
   AllowedMentions,
   ChannelEdit,
   ChannelIdSend,
   ChannelSend,
-  ChannelSyncResult,
-  ChannelsResult,
-  ChannelsSync,
   DeleteRequest,
   DeleteResult,
   Deletion,
@@ -23,8 +20,6 @@ export type {
   LarryRpc,
   LinkButton,
   Links,
-  ManagedChannel,
-  MemberRole,
   Message,
   MessageRef,
   RoleSync,
