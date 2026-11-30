@@ -138,9 +138,9 @@ Larry reports on himself in `ERROR_CHANNEL_ID` (`#larry-errors`). Both halves po
 
 Make the channel private to staff, and give the bot **View Channel** and **Send Messages** there. It must not be `CHANNEL_ID`: the status loop deletes every other message the bot has in that channel, so the bot turns reporting off and logs why if they're the same.
 
-### Roles
+### Roles and channels
 
-Callers can ask Larry to keep who holds a role in step. It doesn't know what the role is for. (Private channels under a category are made by the group sync, below.)
+This section covers two things callers can ask of Larry: keeping who holds a role in step (`syncRoles()`, `deleteRoles()`; it doesn't know what the role is for), and posting to a channel by ID (`sendToChannel()`, `enqueueToChannel()`). Larry makes no private channels on request: the group sync makes a group's room (Role sync, below).
 
 ```ts
 // Roles: who holds which.
@@ -157,7 +157,6 @@ const { roles } = await env.LARRY.syncRoles({
 - Everyone in `members` gets the role. With `exclusive: true`, **everyone else holding it loses it**, however they got it. With `exclusive: false` Larry only ever adds. The caller has to say which.
 - Someone not in the server comes back in `notInServer`; call again later and they are picked up once they join.
 - Larry refuses a role that carries moderation permissions (Administrator, Manage Roles, Kick, Ban and the like), one that belongs to a bot or integration, and @everyone. It manages labels, so that a caller with the binding can't make anyone a moderator.
-
 - `dryRun: true` makes no changes and returns what would happen. Run this first against a server where roles were made by hand.
 - One entry failing (returned with `error`) doesn't stop the others.
 - Store the `roleId` that comes back and pass it next time, so a rename in Discord doesn't make Larry create a second one.
