@@ -650,6 +650,66 @@ describe('making rooms', () => {
     expect(record_('JR').channelId).toBe('700000000000000002');
   });
 
+  describe('a room the group already has an ID for', () => {
+    const ROLE = '600000000000000050';
+    const STORED = '700000000000000001';
+    const NAMED = '700000000000000002';
+    const store = () => env.KV.store.set('group:training:JR', JSON.stringify({ roleId: ROLE, channelId: STORED, missingSince: null }));
+    const patches = () => writes.filter((write) => write.method === 'PATCH').map((write) => [write.path, write.body?.name]);
+
+    it('is found by that ID, not by another channel that already has its name', async () => {
+      start([teacher('JR', 'Jo Rivera', 'Jo 1000001')]);
+      discordWith({ roles: [{ id: ROLE, name: 'Teacher JR', position: 1 }], channels: [{ id: STORED, name: 'old-name', type: 0, parent_id: CATEGORY }, { id: NAMED, name: 'jo-rivera', type: 0, parent_id: CATEGORY }] });
+      store();
+      await cron();
+
+      expect(created()).toEqual([]);
+      expect(patches()).toEqual([[`/channels/${STORED}`, 'jo-rivera']]);
+      expect(record_('JR').channelId).toBe(STORED);
+    });
+
+    it('is not used when that channel sits in another category: a new room is made', async () => {
+      start([teacher('JR', 'Jo Rivera', 'Jo 1000001')]);
+      discordWith({ roles: [{ id: ROLE, name: 'Teacher JR', position: 1 }], channels: [{ id: STORED, name: 'old-name', type: 0, parent_id: OTHER_CATEGORY }] });
+      store();
+      await cron();
+
+      expect(created().map((body) => body.name)).toEqual(['jo-rivera']);
+      expect(writes.filter((write) => write.path === `/channels/${STORED}`)).toEqual([]);
+      expect(record_('JR').channelId).toBe('700000000000000099');
+    });
+
+    it('is only reported in a dry run: a drifted name is not changed', async () => {
+      start([teacher('JR', 'Jo Rivera', 'Jo 1000001')], 'dry-run');
+      discordWith({ roles: [{ id: ROLE, name: 'Teacher JR', position: 1 }], channels: [{ id: STORED, name: 'old-name', type: 0, parent_id: CATEGORY }] });
+      store();
+      await cron();
+
+      expect(patches()).toEqual([]);
+      expect(created()).toEqual([]);
+      expect((await larry.getGroupStatus('training')).groups.map((line) => line.room)).toEqual(['renamed']);
+    });
+  });
+
+  it("will not guess between two channels of the room's name, and makes nothing", async () => {
+    start([teacher('JR', 'Jo Rivera', 'Jo 1000001')]);
+    discordWith({ channels: [{ id: '700000000000000001', name: 'jo-rivera', type: 0, parent_id: CATEGORY }, { id: '700000000000000002', name: 'jo-rivera', type: 0, parent_id: CATEGORY }] });
+    await cron();
+
+    expect(created()).toEqual([]);
+    expect((await larry.getGroupStatus('training')).groups).toEqual([expect.objectContaining({ room: 'failed', error: expect.stringContaining('2 channels are named "jo-rivera"') })]);
+  });
+
+  it('only reports the room it would make in a dry run, and stores no channel', async () => {
+    start([teacher('JR', 'Jo Rivera', 'Jo 1000001')], 'dry-run');
+    discordWith();
+    await cron();
+
+    expect(created()).toEqual([]);
+    expect((await larry.getGroupStatus('training')).groups.map((line) => line.room)).toEqual(['created']);
+    expect(record_('JR')?.channelId ?? null).toBeNull();
+  });
+
   it('gives two rooms whose names collide in Discord their fallback names', async () => {
     start([teacher('JR', 'Jo Rivera', 'Jo 1000001'), teacher('JR2', 'Jo  Rivera', 'Jo 1000002'), teacher('SK', 'Sam Kim', 'Sam 1000003')]);
     discordWith();
