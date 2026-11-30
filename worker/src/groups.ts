@@ -372,7 +372,7 @@ async function placeRoom(run: SourceRun, record: GroupRecord, name: string): Pro
   if (!run.categoryId) throw new Error(`the room category "${config.roomCategory}" isn't in CHANNEL_CATEGORIES`);
   const visibleTo = [...(record.roleId ? [record.roleId] : []), ...config.roomViewers];
   const mayCreate = run.creates < MAX_CREATES;
-  const placed = await placeChannel(server, { categoryId: run.categoryId, id: record.channelId, name, rename: true, visibleTo }, { dryRun: !run.live, mayCreate });
+  const placed = await placeChannel(server, { categoryId: run.categoryId, id: record.channelId, name, visibleTo }, { dryRun: !run.live, mayCreate });
   if (placed.channelId) record.channelId = placed.channelId;
   if (placed.outcome === 'would-create') {
     if (!mayCreate) throw waitsForNextRun();

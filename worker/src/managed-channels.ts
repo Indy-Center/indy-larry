@@ -45,15 +45,15 @@ export function categories(env: Pick<GuildEnv, 'CHANNEL_CATEGORIES'>): Map<strin
 export type ChannelPlace = { token: string; guild: string; me: string; channels: DiscordChannel[] };
 
 /** A private text channel to find or create. `name` is already a channelName(). */
-export type WantedChannel = { categoryId: string; id?: string | null; name: string; rename?: boolean; visibleTo: string[] };
+type WantedChannel = { categoryId: string; id?: string | null; name: string; visibleTo: string[] };
 
-export type PlacedChannel = { channelId: string | null; channelName: string; outcome: 'found' | 'renamed' | 'created' | 'would-create'; renamedFrom?: string };
+type PlacedChannel = { channelId: string | null; outcome: 'found' | 'renamed' | 'created' | 'would-create' };
 
 /**
  * Find a channel by ID, then by name under its category, else create it there, visible only to
- * `visibleTo` and Larry. A found channel keeps its permissions; one found by ID is renamed when `rename`
- * and its name has drifted. `dryRun` changes nothing; `mayCreate: false` reports `would-create` instead
- * of creating. Throws when two channels in the category share the name, or Discord refuses.
+ * `visibleTo` and Larry. A found channel keeps its permissions; one whose name has drifted is renamed.
+ * `dryRun` changes nothing; `mayCreate: false` reports `would-create` instead of creating. Throws when
+ * two channels in the category share the name, or Discord refuses.
  */
 export async function placeChannel(place: ChannelPlace, wanted: WantedChannel, { dryRun, mayCreate = true }: { dryRun: boolean; mayCreate?: boolean }): Promise<PlacedChannel> {
   const { token, guild, channels } = place;
@@ -67,13 +67,12 @@ export async function placeChannel(place: ChannelPlace, wanted: WantedChannel, {
   if (channel) {
     // Found, so its permissions are left as they are: someone set them, and they are not Larry's to change.
     // Only a channel the caller knows by ID can have drifted: one found by name already has it.
-    if (!(wanted.rename && channel.name !== name)) return { channelId: channel.id, channelName: channel.name, outcome: 'found' };
+    if (channel.name === name) return { channelId: channel.id, outcome: 'found' };
     if (!dryRun) await discord(token, 'PATCH', `/channels/${channel.id}`, { name }, 'Channel sync: renamed');
-    const renamedFrom = channel.name;
     channel.name = name;
-    return { channelId: channel.id, channelName: name, outcome: 'renamed', renamedFrom };
+    return { channelId: channel.id, outcome: 'renamed' };
   }
-  if (dryRun || !mayCreate) return { channelId: null, channelName: name, outcome: 'would-create' };
+  if (dryRun || !mayCreate) return { channelId: null, outcome: 'would-create' };
 
   const allow = MEMBER_PERMISSIONS.toString();
   const created = await discord<DiscordChannel>(
@@ -93,7 +92,7 @@ export async function placeChannel(place: ChannelPlace, wanted: WantedChannel, {
     'Channel sync',
   );
   channels.push(created);
-  return { channelId: created.id, channelName: created.name, outcome: 'created' };
+  return { channelId: created.id, outcome: 'created' };
 }
 
 /**
