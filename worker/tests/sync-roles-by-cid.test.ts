@@ -453,4 +453,39 @@ describe('a members entry', () => {
     expect(roles[0]).toEqual(expected);
     expect(roles[1]).toMatchObject({ added: [VATUSA_ONLY], cids: { noAccount: [], notInServer: [], failed: [] } });
   });
+
+  const deprecations = () => vi.mocked(console.warn).mock.calls.map((args) => args.join(' ')).filter((line) => line.startsWith('deprecated'));
+  const byId = (members: string[], key = 'second', name = 'Second') => ({ key, name, members, exclusive: false });
+
+  it('logs once a call, with no ID, however many entries have members, and is no error report', async () => {
+    resetErrorMemory();
+    Object.assign(env, { ERROR_CHANNEL_ID: '300000000000000009' });
+    outside({ members: [holder(VATUSA_ONLY), holder(LINKED)] });
+    await sync({ roles: [byId([VATUSA_ONLY, LINKED]), byCid([CID_VATUSA]), byId([VATUSA_ONLY], 'third', 'Third')] });
+    expect(deprecations()).toEqual(['deprecated: syncRoles() by Discord ID']);
+    expect(asked()).toEqual([gave(VATUSA_ONLY, ROLE_2), gave(LINKED, ROLE_2), gave(VATUSA_ONLY), gave(VATUSA_ONLY, ROLE_3)]);
+    await sync({ dryRun: true, roles: [byId([VATUSA_ONLY])] });
+    expect(deprecations()).toHaveLength(2);
+  });
+
+  it("doesn't log for memberCids, an empty members list, which names nobody, or deleteRoles()", async () => {
+    outside({ members: [holder(VATUSA_ONLY)] });
+    await sync({ roles: [byCid([CID_VATUSA]), byId([])] });
+    await sync({ roles: [] });
+    await larry.deleteRoles({ ids: [ROLE_3] });
+    expect(deprecations()).toEqual([]);
+  });
+
+  it.each([[null], [undefined], [{}], [{ roles: 'event' }]])('a request that is no list of roles is refused as before: %j', async (request) => {
+    await expect(sync(request as never)).rejects.toThrow('Expected { roles: [...] }');
+    expect(deprecations()).toEqual([]);
+    nothingDone();
+  });
+
+  it('an entry that is no role, or whose members is no list, is refused as before', async () => {
+    await expect(sync({ roles: [null] })).rejects.toThrow('Every role needs a key');
+    await expect(sync({ roles: [{ ...byId([]), members: null }] })).rejects.toThrow('Role "second" needs a members list');
+    await expect(sync({ roles: [byId(['bob'])] })).rejects.toThrow(`Role "second": "bob" isn't a Discord user ID`);
+    nothingDone();
+  });
 });

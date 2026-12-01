@@ -132,7 +132,10 @@ export type RoleSync = {
   exclusive: boolean;
 } & (
   | {
-      /** Discord user IDs who should hold the role. Someone not in the server is reported and can be tried again later. */
+      /**
+       * Discord user IDs who should hold the role. Someone not in the server is reported and can be tried again later.
+       * @deprecated Use `memberCids`.
+       */
       members: string[];
       memberCids?: undefined;
     }

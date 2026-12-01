@@ -38,9 +38,9 @@ async function reported<T>(env: SendEnv, ctx: ExecutionContext, method: string, 
 }
 
 /**
- * Log a call that names people by Discord ID (`userId`, `allowedMentions.users`), which the client types deprecate:
- * one line a call, with no ID in it. An empty `users` names nobody, so it isn't logged. Only a log line, so it isn't
- * reported to ERROR_CHANNEL_ID.
+ * Log a call that names people by Discord ID (`userId`, `allowedMentions.users`, a role's `members`), which the client
+ * types deprecate: one line a call, with no ID in it. An empty list names nobody, so it isn't logged. Only a log line,
+ * so it isn't reported to ERROR_CHANNEL_ID.
  */
 function logDiscordIds(method: string, ...given: unknown[]): void {
   const names = (value: unknown) => value != null && !(Array.isArray(value) && value.length === 0);
@@ -93,6 +93,7 @@ export default class Larry extends WorkerEntrypoint<Env> implements LarryRpc {
   }
 
   syncRoles(request: RolesSync) {
+    if (Array.isArray(request?.roles)) logDiscordIds('syncRoles()', ...request.roles.map((role) => role?.members));
     return reported(this.env, this.ctx, 'syncRoles()', () => syncRoles(this.env, request, (cid) => accountFor(this.env, cid)));
   }
 
