@@ -4,7 +4,10 @@ import type { APIEmbed } from 'discord-api-types/v10';
 export type AllowedMentions = {
   /** Kinds of mention in the content that ping. */
   parse?: ('users' | 'roles' | 'everyone')[];
-  /** User IDs that may ping (not with `parse: ['users']`). */
+  /**
+   * User IDs that may ping (not with `parse: ['users']`).
+   * @deprecated Use `mentionCids` on send()/enqueue().
+   */
   users?: string[];
   /** Role IDs that may ping (not with `parse: ['roles']`). */
   roles?: string[];
@@ -38,8 +41,8 @@ export type Message = {
   buttons?: LinkButton[];
 };
 
-/** A message to a channel. */
-export type ChannelSend = Message & {
+/** A message and the channel it goes to (or is in). */
+type ChannelMessage = Message & {
   /**
    * A channel name from Larry's `SEND_CHANNELS` setting, e.g. `'events'`. Names, not IDs, so a channel
    * can move without a change to the caller. Any other name is rejected.
@@ -47,11 +50,22 @@ export type ChannelSend = Message & {
   channel: string;
 };
 
+/** A message to a channel. */
+export type ChannelSend = ChannelMessage & {
+  /**
+   * CIDs (digit strings) of the members to ping, instead of `allowedMentions` (not both). Larry puts a
+   * mention of each one's Discord account on a line before `content`, and nothing else in the message
+   * pings. A CID with no account is left out; `[]` pings nobody. The mentions count towards the content's
+   * 2000 characters. Throws, sending nothing, when identity or VATUSA can't be asked about a CID.
+   */
+  mentionCids?: string[];
+};
+
 /**
  * A change to a message Larry posted in a channel from `SEND_CHANNELS`. What is given replaces what the
  * message had; `content` or `embeds` left out stays as it was. An edit pings nobody.
  */
-export type ChannelEdit = ChannelSend & {
+export type ChannelEdit = ChannelMessage & {
   /** The message's ID, as send() returned it. */
   messageId: string;
 };
@@ -66,9 +80,27 @@ export type MessageRef = {
 
 /** A private message to a user. */
 export type DirectSend = Message & {
-  /** The user's Discord ID. They must share a server with Larry and allow DMs from it. */
+  /**
+   * The user's Discord ID. They must share a server with Larry and allow DMs from it.
+   * @deprecated Use `cid` on enqueueDirect().
+   */
   userId: string;
 };
+
+/** A private message to queue, to a user or (by CID) a member. Give one of `userId` and `cid`. */
+export type DirectEnqueue =
+  | (DirectSend & { cid?: undefined })
+  | (Message & {
+      /**
+       * A member's VATSIM CID, a digit string. Larry messages the Discord account the role sync uses for
+       * them: the one they linked, else the one VATUSA holds.
+       */
+      cid: string;
+      userId?: undefined;
+    });
+
+/** `'no-account'`: the CID has no Discord account, and nothing was queued. */
+export type DirectEnqueueResult = 'queued' | 'no-account';
 
 /** A message to a channel by ID. The channel must sit under a category in Larry's `CHANNEL_CATEGORIES`. */
 export type ChannelIdSend = Message & {
@@ -158,8 +190,8 @@ export type DeleteResult = { dryRun: boolean; deleted: Deletion[] };
 export type Sent = { channelId: string; messageId: string };
 
 /**
- * Larry's RPC surface, version 2.0.0. Every method checks the message first and throws for an unknown
- * channel, a bad user ID, an empty message or one over Discord's limits.
+ * Larry's RPC surface, version 2.1.0. Every method checks the message first and throws for an unknown
+ * channel, a bad user ID or CID, an empty message or one over Discord's limits.
  */
 export interface LarryRpc extends Rpc.WorkerEntrypointBranded {
   /** Post now and return the message. Throws if Discord refuses it (e.g. missing permissions). */
@@ -171,8 +203,12 @@ export interface LarryRpc extends Rpc.WorkerEntrypointBranded {
    * a message Discord refuses is logged and dropped.
    */
   enqueue(request: ChannelSend): Promise<void>;
-  /** Queue a DM, like enqueue(). */
-  enqueueDirect(request: DirectSend): Promise<void>;
+  /**
+   * Queue a DM, like enqueue(), to a user's Discord ID or a member's CID. Answers `'queued'`, or
+   * `'no-account'` (queueing nothing) when the CID has no Discord account. Throws, queueing nothing, when
+   * identity or VATUSA can't be asked about a CID. A DM Discord refuses later still counts as queued.
+   */
+  enqueueDirect(request: DirectEnqueue): Promise<DirectEnqueueResult>;
   /**
    * Change a message Larry posted, now, and return it. Throws if Discord refuses, including when the
    * message has been deleted or was not Larry's.

@@ -1,4 +1,4 @@
-// Public types of @indy-center/indy-larry-worker 2.0.0.
+// Public types of @indy-center/indy-larry-worker 2.1.0.
 export type {
   AllowedMentions,
   ChannelEdit,
@@ -7,6 +7,8 @@ export type {
   DeleteRequest,
   DeleteResult,
   Deletion,
+  DirectEnqueue,
+  DirectEnqueueResult,
   DirectSend,
   Group,
   GroupNotice,
