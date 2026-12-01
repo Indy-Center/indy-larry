@@ -38,8 +38,8 @@ export type Message = {
   buttons?: LinkButton[];
 };
 
-/** A message to a channel. */
-export type ChannelSend = Message & {
+/** A message and the channel it goes to (or is in). */
+type ChannelMessage = Message & {
   /**
    * A channel name from Larry's `SEND_CHANNELS` setting, e.g. `'events'`. Names, not IDs, so a channel
    * can move without a change to the caller. Any other name is rejected.
@@ -47,11 +47,22 @@ export type ChannelSend = Message & {
   channel: string;
 };
 
+/** A message to a channel. */
+export type ChannelSend = ChannelMessage & {
+  /**
+   * CIDs (digit strings) of the members to ping, instead of `allowedMentions` (not both). Larry puts a
+   * mention of each one's Discord account on a line before `content`, and nothing else in the message
+   * pings. A CID with no account is left out; `[]` pings nobody. The mentions count towards the content's
+   * 2000 characters. Throws, sending nothing, when identity or VATUSA can't be asked about a CID.
+   */
+  mentionCids?: string[];
+};
+
 /**
  * A change to a message Larry posted in a channel from `SEND_CHANNELS`. What is given replaces what the
  * message had; `content` or `embeds` left out stays as it was. An edit pings nobody.
  */
-export type ChannelEdit = ChannelSend & {
+export type ChannelEdit = ChannelMessage & {
   /** The message's ID, as send() returned it. */
   messageId: string;
 };

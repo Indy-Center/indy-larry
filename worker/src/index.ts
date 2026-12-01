@@ -4,7 +4,7 @@ import { describeError, ErrorReport } from './errors';
 import { prepareChannelIdSend } from './managed-channels';
 import { postToGroup } from './group-rpc';
 import { getGroupStatus } from './groups';
-import { enqueueDirect } from './people';
+import { enqueueDirect, withMentions } from './people';
 import { linkDiscord } from './platforms/discord';
 import { confirmTsLink } from './platforms/teamspeak-links';
 import { consumeRoleSync, getLinks, startRoleSync, syncMembers, unlink, type RoleSyncEnv, type RoleSyncMessage } from './role-sync';
@@ -45,7 +45,7 @@ type Env = SendEnv & RoleSyncEnv & RoutesEnv;
  */
 export default class Larry extends WorkerEntrypoint<Env> implements LarryRpc {
   send(request: ChannelSend) {
-    return reported(this.env, this.ctx, 'send()', () => sendNow(this.env, 'channel', request));
+    return reported(this.env, this.ctx, 'send()', async () => sendNow(this.env, 'channel', await withMentions(this.env, request)));
   }
 
   sendDirect(request: DirectSend) {
@@ -53,7 +53,7 @@ export default class Larry extends WorkerEntrypoint<Env> implements LarryRpc {
   }
 
   enqueue(request: ChannelSend) {
-    return reported(this.env, this.ctx, 'enqueue()', () => enqueue(this.env, 'channel', request));
+    return reported(this.env, this.ctx, 'enqueue()', async () => enqueue(this.env, 'channel', await withMentions(this.env, request)));
   }
 
   enqueueDirect(request: DirectEnqueue) {

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ChannelEdit } from '../src/client/api';
 import Larry from '../src/index';
 import type { RoleSyncMessage } from '../src/role-sync';
 import type { VatusaRecord } from '../src/vatusa';
@@ -159,6 +160,131 @@ describe('enqueueDirect by CID', () => {
     expect(env.LARRY_QUEUE.sent).toEqual([dm(STALE)]);
     await expect(larry.enqueueDirect({ userId: 'bob', content: 'psst' })).rejects.toThrow(`"bob" isn't a Discord user ID`);
     expect(env.LARRY_QUEUE.sent).toHaveLength(1);
+  });
+});
+
+/** send() and enqueue() as the same test sees them: the call, and the messages Discord or the queue was handed. */
+const channelMethods = [
+  ['send', { call: (request: object) => larry.send(request as never), sent: () => writes.map((write) => write.body) }],
+  ['enqueue', { call: (request: object) => larry.enqueue(request as never), sent: () => (env.LARRY_QUEUE.sent as { message: unknown }[]).map((job) => JSON.parse(JSON.stringify(job.message))) }],
+] as const;
+
+describe.each(channelMethods)('%s with mentionCids', (_, { call, sent }) => {
+  const nothingSent = () => {
+    expect(writes).toEqual([]);
+    expect(env.LARRY_QUEUE.sent).toEqual([]);
+  };
+
+  it('pings each placed person once, on a line before the content, and leaves out the unplaced', async () => {
+    await call({ channel: 'events', content: 'Hello', mentionCids: [CID_LINKED, CID_NONE, CID_VATUSA, CID_LINKED, CID_UNKNOWN, CID_TAKEN] });
+    expect(sent()).toEqual([{ content: `<@${LINKED}> <@${VATUSA_ONLY}>\nHello`, allowed_mentions: { parse: [], users: [LINKED, VATUSA_ONLY] } }]);
+  });
+
+  it('mentions an account once when two CIDs are placed on it', async () => {
+    // With no run's lists kept, only the per-user lookups answer, and neither shows the other CID.
+    await call({ channel: 'events', content: 'Hello', mentionCids: [CID_SHARED_A, CID_SHARED_B, `0${CID_SHARED_A}`] });
+    expect(sent()).toEqual([{ content: `<@${SHARED}>\nHello`, allowed_mentions: { parse: [], users: [SHARED] } }]);
+  });
+
+  it("leaves out a Discord ID VATUSA's lists give to two CIDs", async () => {
+    await cron();
+    await call({ channel: 'events', content: 'Hello', mentionCids: [CID_SHARED_A, CID_VATUSA] });
+    expect(sent()).toEqual([{ content: `<@${VATUSA_ONLY}>\nHello`, allowed_mentions: { parse: [], users: [VATUSA_ONLY] } }]);
+  });
+
+  it("lets nothing else in the content ping", async () => {
+    const content = `@everyone @here <@&600000000000000001> <@${STALE}>`;
+    await call({ channel: 'events', content, mentionCids: [CID_VATUSA] });
+    expect(sent()).toEqual([{ content: `<@${VATUSA_ONLY}>\n${content}`, allowed_mentions: { parse: [], users: [VATUSA_ONLY] } }]);
+  });
+
+  it.each([['an empty list', []], ['a list where nobody is placed', [CID_NONE, CID_UNKNOWN]]])('pings nobody and adds no line for %s', async (_, mentionCids) => {
+    await call({ channel: 'events', content: `Hello <@${STALE}> @everyone`, mentionCids });
+    expect(sent()).toEqual([{ content: `Hello <@${STALE}> @everyone`, allowed_mentions: { parse: [], users: [] } }]);
+  });
+
+  it('puts the mentions alone as the content of a message with only embeds', async () => {
+    await call({ channel: 'events', embeds: [{ title: 'FNO' }], mentionCids: [CID_VATUSA] });
+    await call({ channel: 'events', embeds: [{ title: 'FNO' }], mentionCids: [CID_NONE] });
+    expect(sent()).toEqual([
+      { content: `<@${VATUSA_ONLY}>`, embeds: [{ title: 'FNO' }], allowed_mentions: { parse: [], users: [VATUSA_ONLY] } },
+      { embeds: [{ title: 'FNO' }], allowed_mentions: { parse: [], users: [] } },
+    ]);
+  });
+
+  it('keeps the buttons', async () => {
+    await call({ channel: 'events', content: 'Hello', buttons: [{ label: 'Go', url: 'https://a.test/' }], mentionCids: [CID_VATUSA] });
+    expect(sent()).toEqual([expect.objectContaining({ components: [{ type: 1, components: [{ type: 2, style: 5, label: 'Go', url: 'https://a.test/' }] }] })]);
+  });
+
+  it('holds the mentions and the content together to 2000 characters', async () => {
+    // `<@`, an 18-digit ID, `>` and the new line are 22.
+    await call({ channel: 'events', content: 'x'.repeat(1978), mentionCids: [CID_VATUSA] });
+    expect((sent()[0] as { content: string }).content).toHaveLength(2000);
+    await expect(call({ channel: 'events', content: 'x'.repeat(1979), mentionCids: [CID_VATUSA] })).rejects.toThrow('Message content is limited to 2000 characters');
+    expect(sent()).toHaveLength(1);
+  });
+
+  it('refuses allowedMentions as well, even for an empty list', async () => {
+    for (const mentionCids of [[CID_VATUSA], []]) {
+      await expect(call({ channel: 'events', content: 'Hello', mentionCids, allowedMentions: { parse: [] } })).rejects.toThrow('Give mentionCids or allowedMentions, not both');
+    }
+    nothingSent();
+  });
+
+  it.each([[CID_VATUSA], [null], [{}], [['abc']], [['']], [['12345678901']], [[1000001]], [[CID_VATUSA, null]]])('refuses a malformed list: %j', async (mentionCids) => {
+    await expect(call({ channel: 'events', content: 'Hello', mentionCids })).rejects.toThrow('mentionCids must be a list of CIDs, as digit strings');
+    nothingSent();
+    expect(env.IDENTITY.apiCalls).toEqual([]);
+  });
+
+  it('refuses a bad message before looking anyone up, mentions standing in for neither content nor embeds', async () => {
+    await expect(call({ channel: 'nope', content: 'Hello', mentionCids: [CID_VATUSA] })).rejects.toThrow('Unknown channel "nope"');
+    await expect(call({ channel: 'events', mentionCids: [CID_VATUSA] })).rejects.toThrow('A message needs content or at least one embed');
+    await expect(call({ channel: 'events', content: 5, mentionCids: [CID_VATUSA] })).rejects.toThrow('content must be a string');
+    nothingSent();
+    expect(env.IDENTITY.apiCalls).toEqual([]);
+  });
+
+  it("throws and sends nothing when identity can't be reached", async () => {
+    env.IDENTITY.down = true;
+    await expect(call({ channel: 'events', content: 'Hello', mentionCids: [CID_VATUSA] })).rejects.toThrow('answered 503');
+    nothingSent();
+  });
+
+  it("throws and sends nothing when VATUSA can't be reached for one of them", async () => {
+    outside([`/user/${CID_VATUSA}`]);
+    await expect(call({ channel: 'events', content: 'Hello', mentionCids: [CID_LINKED, CID_VATUSA] })).rejects.toThrow('answered 503');
+    nothingSent();
+  });
+
+  it('without mentionCids is as before, asking nobody', async () => {
+    env.IDENTITY.down = true;
+    await call({ channel: 'events', content: `Hello <@${STALE}>` });
+    await call({ channel: 'events', content: 'Hello', allowedMentions: { users: [STALE] }, mentionCids: undefined });
+    expect(sent()).toEqual([
+      { content: `Hello <@${STALE}>`, allowed_mentions: { parse: ['users'] } },
+      { content: 'Hello', allowed_mentions: { users: [STALE] } },
+    ]);
+    await expect(call(null as never)).rejects.toThrow('Expected a message object');
+  });
+});
+
+describe('edits with mentionCids', () => {
+  const edit = { channel: 'events', messageId: '555555555555555555', content: 'Hello', mentionCids: [CID_VATUSA] };
+
+  it('place nobody and ping nobody', async () => {
+    await larry.editMessage(edit);
+    await larry.enqueueEdit(edit);
+    expect(writes).toEqual([expect.objectContaining({ method: 'PATCH', body: { content: 'Hello', allowed_mentions: { parse: [] } } })]);
+    expect(env.LARRY_QUEUE.sent).toEqual([expect.objectContaining({ message: expect.objectContaining({ content: 'Hello', allowed_mentions: { parse: [] } }) })]);
+    expect(env.IDENTITY.apiCalls).toEqual([]);
+  });
+
+  it("don't have it in the type", () => {
+    // @ts-expect-error mentionCids is send()'s and enqueue()'s.
+    const typed: ChannelEdit = { channel: 'events', messageId: '555555555555555555', content: 'Hello', mentionCids: [] };
+    expect(typed).toBeTruthy();
   });
 });
 

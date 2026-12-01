@@ -95,7 +95,8 @@ import type { LarryBinding } from '@indy-center/indy-larry-worker'; // npm insta
 // RPC: sends now and returns { channelId, messageId }; throws if Discord refuses it.
 await env.LARRY.send({
   channel: 'events',
-  content: `<@${userId}> your session is confirmed`,
+  content: 'Your session is confirmed',
+  mentionCids: ['1234567'],
   embeds: [{ title: 'FNO', color: 0x5865f2 }],
 });
 await env.LARRY.sendDirect({ userId, content: 'Your training session starts in an hour.' });
@@ -118,6 +119,7 @@ await env.LARRY.enqueueDelete({ channel: 'events', messageId }); // once it has 
 - **DMs**: `enqueueDirect()` takes a member's `cid` (a digit string of up to 10 digits) or a user's Discord ID as `userId`, not both; `sendDirect()` takes `userId` only. The user has to share a server with Larry and accept DMs from it; if not, `sendDirect()` throws and a queued DM is dropped.
 - **CIDs**: larry finds a CID's Discord account by the [role sync](#role-sync)'s rule: the account they linked, else the Discord ID VATUSA holds, unless another member has linked that account or VATUSA's lists give it to more than one CID. `enqueueDirect()` answers `'queued'`, or `'no-account'` when the CID has none, and then queues nothing. If identity or VATUSA can't be asked, the call throws and nothing is queued or sent.
 - **Mentions**: `allowedMentions` goes to Discord as `allowed_mentions`, unchanged. Without it, the users mentioned in the content (`<@id>`) are pinged and nobody else is.
+- **Mentions by CID**: `send()` and `enqueue()` take `mentionCids`, a list of CIDs, instead of `allowedMentions` (both is refused). larry puts a mention of each one's account, once each, on a line before `content`, and nothing else in the message can ping, whatever it says. A CID with no account is left out; `mentionCids: []` pings nobody. The mentions count towards the 2000 characters, and the message still needs its own `content` or an embed.
 - **Buttons**: `buttons` puts up to 5 link buttons under a message, each opening an http(s) address. There are no buttons that do something when pressed: nothing in this Worker listens for a press.
 - **Edits**: `editMessage()` changes a message Larry posted in a `SEND_CHANNELS` channel now; `enqueueEdit()` queues the change. What is given replaces what the message had, and `content` or `embeds` left out stays as it was. `buttons` left out keeps the buttons; `[]` removes them. An edit never pings. An edit to a message that has been deleted throws from `editMessage()` and is dropped from the queue.
 - **Deleting**: `deleteMessage()` removes a message Larry posted in a `SEND_CHANNELS` channel now; `enqueueDelete()` queues it. It cannot be undone. A message that is already gone counts as deleted.
