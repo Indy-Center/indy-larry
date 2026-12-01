@@ -740,7 +740,7 @@ describe('a members entry', () => {
 
   it('logs once a call, with no ID, however many entries have members, and nothing is posted to the error channel', async () => {
     const reports = withErrorChannel();
-    const line = 'deprecated: syncRoles() by Discord ID';
+    const line = 'deprecated: syncRoles by Discord ID';
     outside({ members: [holder(VATUSA_ONLY), holder(LINKED)] });
     await sync({ roles: [byId([VATUSA_ONLY, LINKED]), byCid([CID_VATUSA]), byId([VATUSA_ONLY], 'third', 'Third')] });
     expect(deprecations()).toEqual([line]);
