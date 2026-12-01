@@ -398,6 +398,13 @@ describe('deprecated Discord IDs', () => {
     );
   });
 
+  it.each(methods)("%s doesn't log an empty allowedMentions.users, which names nobody", async (_, call, expected) => {
+    withRooms();
+    await call({ content: 'Hello', allowedMentions: { parse: [], users: [] } });
+    expect(deprecations()).toEqual([]);
+    expect(handed()).toEqual(expected([{ content: 'Hello', allowed_mentions: { parse: [], users: [] } }]));
+  });
+
   it("doesn't log cid or mentionCids", async () => {
     expect(await larry.enqueueDirect({ cid: CID_VATUSA, content: 'psst' })).toBe('queued');
     expect(await larry.enqueueDirect({ cid: CID_NONE, content: 'psst' })).toBe('no-account');

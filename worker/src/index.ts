@@ -39,10 +39,12 @@ async function reported<T>(env: SendEnv, ctx: ExecutionContext, method: string, 
 
 /**
  * Log a call that names people by Discord ID (`userId`, `allowedMentions.users`), which the client types deprecate:
- * one line a call, with no ID in it. Only a log line, so it isn't reported to ERROR_CHANNEL_ID.
+ * one line a call, with no ID in it. An empty `users` names nobody, so it isn't logged. Only a log line, so it isn't
+ * reported to ERROR_CHANNEL_ID.
  */
 function logDiscordIds(method: string, ...given: unknown[]): void {
-  if (given.some((value) => value != null)) console.warn(`deprecated: ${method} by Discord ID`);
+  const names = (value: unknown) => value != null && !(Array.isArray(value) && value.length === 0);
+  if (given.some(names)) console.warn(`deprecated: ${method} by Discord ID`);
 }
 
 type Env = SendEnv & RoleSyncEnv & RoutesEnv;
