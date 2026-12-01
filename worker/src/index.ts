@@ -4,7 +4,7 @@ import { describeError, ErrorReport } from './errors';
 import { prepareChannelIdSend } from './managed-channels';
 import { postToGroup } from './group-rpc';
 import { getGroupStatus } from './groups';
-import { enqueueDirect, withMentions } from './people';
+import { accountFor, enqueueDirect, withMentions } from './people';
 import { linkDiscord } from './platforms/discord';
 import { confirmTsLink } from './platforms/teamspeak-links';
 import { consumeRoleSync, getLinks, startRoleSync, syncMembers, unlink, type RoleSyncEnv, type RoleSyncMessage } from './role-sync';
@@ -93,7 +93,7 @@ export default class Larry extends WorkerEntrypoint<Env> implements LarryRpc {
   }
 
   syncRoles(request: RolesSync) {
-    return reported(this.env, this.ctx, 'syncRoles()', () => syncRoles(this.env, request));
+    return reported(this.env, this.ctx, 'syncRoles()', () => syncRoles(this.env, request, (cid) => accountFor(this.env, cid)));
   }
 
   deleteRoles(request: DeleteRequest) {

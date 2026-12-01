@@ -1,6 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { checkRoles, deleteRoles, syncRoles } from '../src/roles';
+import type { RolesSync } from '../src/client/api';
+import type { GuildEnv } from '../src/discord';
+import { checkRoles, deleteRoles, syncRoles as syncRolesWith } from '../src/roles';
 import { fakeDiscord, GUILD, LARRY } from './fake-discord';
+
+/** syncRoles() by Discord ID, which looks no one up. By CID is sync-roles-by-cid.test.ts. */
+const syncRoles = async (env: GuildEnv, request: RolesSync) => {
+  const accountFor = vi.fn(async () => null);
+  const result = await syncRolesWith(env, request, accountFor);
+  expect(accountFor).not.toHaveBeenCalled();
+  return result;
+};
 
 const TEACHER = '500000000000000001';
 const STUDENT = '500000000000000002';

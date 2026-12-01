@@ -1,3 +1,4 @@
+import { isCid } from './cid';
 import type { DeleteRequest, DeleteResult, Deletion, RoleSync, RoleSyncResult, RolesResult, RolesSync } from './client/api';
 import { checkIds, discord, DiscordError, guildId, MAX_NAME_LENGTH, SNOWFLAKE, type GuildEnv } from './discord';
 
@@ -86,6 +87,12 @@ export function checkRoles(request: RolesSync): RoleSync[] {
     if (role.color != null) parseColor(role.key, role.color);
     if (role.id != null && !SNOWFLAKE.test(role.id)) throw new Error(`Role "${role.key}": "${role.id}" isn't a Discord ID`);
     if (typeof role.exclusive !== 'boolean') throw new Error(`Role "${role.key}" must say whether it is exclusive`);
+    if ((role.members === undefined) === (role.memberCids === undefined)) throw new Error(`Role "${role.key}" needs members or memberCids, not both`);
+    if (role.memberCids !== undefined) {
+      if (!Array.isArray(role.memberCids)) throw new Error(`Role "${role.key}" needs a memberCids list`);
+      for (const cid of role.memberCids) if (!isCid(cid)) throw new Error(`Role "${role.key}": "${cid}" isn't a CID`);
+      continue;
+    }
     if (!Array.isArray(role.members)) throw new Error(`Role "${role.key}" needs a members list`);
     for (const id of role.members) {
       if (typeof id !== 'string' || !SNOWFLAKE.test(id)) throw new Error(`Role "${role.key}": "${id}" isn't a Discord user ID`);
@@ -124,12 +131,63 @@ export async function getMember(token: string, guild: string, userId: string): P
   }
 }
 
+/**
+ * The Discord account to use for a CID, or null when they have none; throws when that can't be learned. Passed in
+ * (people.ts's accountFor), since the role sync it comes from imports this file.
+ */
+export type AccountLookup = (cid: number) => Promise<{ id: string } | null>;
+
+/**
+ * The account ID of each CID in the request's `memberCids`, null for one with none. One whose lookup fails is left
+ * out. Each is looked up once, one after another. Failures get one log line, with no CID or Discord ID in it.
+ */
+async function lookUpAccounts(roles: RoleSync[], accountFor: AccountLookup): Promise<Map<number, string | null>> {
+  const accounts = new Map<number, string | null>();
+  const cids = new Set(roles.flatMap((role) => role.memberCids ?? []).map(Number));
+  const reasons = new Set<string>();
+  for (const cid of cids) {
+    try {
+      accounts.set(cid, (await accountFor(cid))?.id ?? null);
+    } catch (error) {
+      // An error's text can name the CID or account asked about.
+      reasons.add(String(error).replace(/\d{4,}/g, '#'));
+    }
+  }
+  if (reasons.size > 0) {
+    console.warn(`syncRoles: ${cids.size - accounts.size} of ${cids.size} CIDs couldn't be looked up, so the roles they are listed for lose nobody: ${[...reasons].join('; ')}`);
+  }
+  return accounts;
+}
+
+/**
+ * One entry's `memberCids`, placed: the CIDs each account was found for, the CIDs with no account, and those whose
+ * lookup failed. A repeated CID counts once, as first given.
+ */
+function placeCids(memberCids: string[], accounts: Map<number, string | null>) {
+  const placed = new Map<string, string[]>();
+  const noAccount: string[] = [];
+  const failed: string[] = [];
+  const seen = new Set<number>();
+  for (const cid of memberCids) {
+    if (seen.has(Number(cid))) continue;
+    seen.add(Number(cid));
+    const account = accounts.get(Number(cid));
+    if (account === undefined) failed.push(cid);
+    else if (account === null) noAccount.push(cid);
+    else placed.set(account, [...(placed.get(account) ?? []), cid]);
+  }
+  return { placed, noAccount, failed };
+}
+
 /** RPC: make each role's membership match, and say what changed. */
-export async function syncRoles(env: GuildEnv, request: RolesSync): Promise<RolesResult> {
+export async function syncRoles(env: GuildEnv, request: RolesSync, accountFor: AccountLookup): Promise<RolesResult> {
   const guild = guildId(env);
   const wantedRoles = checkRoles(request);
   const dryRun = request.dryRun === true;
   const token = env.DISCORD_TOKEN;
+
+  // Before the server is read, so a long list of lookups doesn't leave that reading old.
+  const accounts = await lookUpAccounts(wantedRoles, accountFor);
 
   const [roles, members, me] = await Promise.all([
     discord<DiscordRole[]>(token, 'GET', `/guilds/${guild}/roles`),
@@ -141,8 +199,21 @@ export async function syncRoles(env: GuildEnv, request: RolesSync): Promise<Role
   const results: RoleSyncResult[] = [];
 
   for (const wanted of wantedRoles) {
-    const result: RoleSyncResult = { key: wanted.key, roleId: null, role: 'found', added: [], removed: [], notInServer: [] };
+    const byCid = wanted.memberCids && placeCids(wanted.memberCids, accounts);
+    const result: RoleSyncResult = {
+      key: wanted.key,
+      roleId: null,
+      role: 'found',
+      added: [],
+      removed: [],
+      notInServer: [],
+      ...(byCid ? { cids: { noAccount: byCid.noAccount, notInServer: [], failed: byCid.failed } } : {}),
+    };
     results.push(result);
+    const notInServer = (id: string) => {
+      result.notInServer.push(id);
+      result.cids?.notInServer.push(...(byCid?.placed.get(id) ?? []));
+    };
 
     try {
       // By ID, then by exact name, then made.
@@ -171,14 +242,16 @@ export async function syncRoles(env: GuildEnv, request: RolesSync): Promise<Role
       }
 
       // With no member list, everyone wanted is tried and nobody is removed.
-      const want = [...new Set(wanted.members)];
+      const want = byCid ? [...byCid.placed.keys()] : [...new Set(wanted.members)];
       const holders = members && result.roleId ? members.filter((member) => member.user && member.roles.includes(result.roleId!)).map((member) => member.user!.id) : [];
       const toAdd = want.filter((id) => !holders.includes(id));
-      const toRemove = wanted.exclusive ? holders.filter((id) => !want.includes(id) && id !== me.id) : [];
+      // A CID whose lookup failed could be any holder's, so while there is one nobody is removed.
+      const canRemove = wanted.exclusive && !byCid?.failed.length;
+      const toRemove = canRemove ? holders.filter((id) => !want.includes(id) && id !== me.id) : [];
 
       for (const id of toAdd) {
         if (inServer && !inServer.has(id)) {
-          result.notInServer.push(id);
+          notInServer(id);
           continue;
         }
         if (dryRun || !result.roleId) {
@@ -189,7 +262,7 @@ export async function syncRoles(env: GuildEnv, request: RolesSync): Promise<Role
           await discord(token, 'PUT', `/guilds/${guild}/members/${id}/roles/${result.roleId}`, undefined, 'Role sync');
           result.added.push(id);
         } catch (error) {
-          if (error instanceof DiscordError && error.status === 404 && error.code === UNKNOWN_MEMBER) result.notInServer.push(id);
+          if (error instanceof DiscordError && error.status === 404 && error.code === UNKNOWN_MEMBER) notInServer(id);
           else throw error;
         }
       }

@@ -149,7 +149,7 @@ This section covers two things callers can ask of Larry: keeping who holds a rol
 ```ts
 // Roles: who holds which.
 const { roles } = await env.LARRY.syncRoles({
-  roles: [{ key: 'JR', name: 'JR', members: [teacherId, studentId], exclusive: true }],
+  roles: [{ key: 'JR', name: 'JR', memberCids: ['1234567', '7654321'], exclusive: true }],
   dryRun: true, // report what would change, and change nothing
 });
 ```
@@ -158,8 +158,11 @@ const { roles } = await env.LARRY.syncRoles({
 
 - A role is found by `id` when given, otherwise by exact name, otherwise created with no permissions. Two roles of the same name is an error for that entry; Larry won't guess.
 - `color` (hex, e.g. `'#e67e22'`) sets the colour of a role Larry **creates**. A role that already exists keeps its colour, so one chosen in Discord is never overwritten.
-- Everyone in `members` gets the role. With `exclusive: true`, **everyone else holding it loses it**, however they got it. With `exclusive: false` Larry only ever adds. The caller has to say which.
-- Someone not in the server comes back in `notInServer`; call again later and they are picked up once they join.
+- An entry names its members by CID in `memberCids` (digit strings of up to 10 digits; `[]` means nobody) or by Discord ID in `members`, not both. Larry finds each CID's account by the same rule as [a message's](#sending-messages-from-other-apps); two CIDs on one account are one member.
+- Everyone listed gets the role. With `exclusive: true`, **everyone else holding it loses it**, however they got it. With `exclusive: false` Larry only ever adds. The caller has to say which.
+- Someone not in the server comes back in `notInServer`, as a Discord ID; call again later and they are picked up once they join.
+- An entry with `memberCids` also comes back with `cids`, the CIDs who weren't placed, as the caller gave them: `noAccount` (no Discord account), `notInServer` and `failed`. A CID with no account doesn't hold up removals. With `error`, `cids.notInServer` holds only those found before it failed.
+- `cids.failed` are the CIDs identity or VATUSA couldn't be asked about. Nobody knows which holder might be theirs, so **that role is taken from nobody in that call**: those who could be placed still get it, and the call's other roles sync as usual. It isn't an `error`; the Worker logs one line for the call, with no CID in it.
 - Larry refuses a role that carries moderation permissions (Administrator, Manage Roles, Kick, Ban and the like), one that belongs to a bot or integration, and @everyone. It manages labels, so that a caller with the binding can't make anyone a moderator.
 - `dryRun: true` makes no changes and returns what would happen. Run this first against a server where roles were made by hand.
 - One entry failing (returned with `error`) doesn't stop the others.
