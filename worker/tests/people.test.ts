@@ -13,7 +13,7 @@ import { lists, record } from './vatusa-records';
 
 /** People named by CID in larry's message methods, driven through its RPC surface. */
 
-// On VATUSA as VATUSA_ONLY; linked NOBODY's account in identity.
+// On VATUSA as VATUSA_ONLY, with no account linked in identity.
 const CID_VATUSA = '1000001';
 const VATUSA_ONLY = '800000000000000001';
 // On VATUSA as STALE, but has linked LINKED in identity.
@@ -75,10 +75,17 @@ function makeEnv() {
 let env: ReturnType<typeof makeEnv>;
 let larry: Larry;
 let writes: Write[];
+let vatusaCalls: string[];
 
 /** VATUSA and Discord as the tests have them, with 503 from VATUSA for any path in `failing`. */
 function outside(failing: string[] = []) {
-  writes = fakeVatusaAndDiscord(vatusaLists(), { roles: [], members: [{ user: { id: LARRY }, roles: [] }] }, failing).writes;
+  ({ writes, vatusaCalls } = fakeVatusaAndDiscord(vatusaLists(), { roles: [], members: [{ user: { id: LARRY }, roles: [] }] }, failing));
+}
+
+/** Neither identity nor VATUSA was asked about anyone. */
+function askedNobody() {
+  expect(env.IDENTITY.apiCalls).toEqual([]);
+  expect(vatusaCalls).toEqual([]);
 }
 
 /** A role sync run, so the newest run's lists are kept. */
@@ -106,11 +113,18 @@ describe('enqueueDirect by CID', () => {
     expect(env.LARRY_QUEUE.sent).toEqual([dm(LINKED)]);
   });
 
-  it("queues to VATUSA's account when nothing is linked, from a run's lists or the lookup", async () => {
-    expect(await larry.enqueueDirect({ cid: CID_VATUSA, content: 'psst' })).toBe('queued');
+  it("queues to VATUSA's account when nothing is linked, from a run's lists", async () => {
     await cron();
+    outside([`/user/${CID_VATUSA}`]);
     expect(await larry.enqueueDirect({ cid: CID_VATUSA, content: 'psst' })).toBe('queued');
-    expect(env.LARRY_QUEUE.sent).toEqual([dm(VATUSA_ONLY), dm(VATUSA_ONLY)]);
+    expect(env.LARRY_QUEUE.sent).toEqual([dm(VATUSA_ONLY)]);
+    expect(vatusaCalls).toEqual([]);
+  });
+
+  it("queues to VATUSA's account when nothing is linked, from VATUSA's lookup when no run's lists are kept", async () => {
+    expect(await larry.enqueueDirect({ cid: CID_VATUSA, content: 'psst' })).toBe('queued');
+    expect(env.LARRY_QUEUE.sent).toEqual([dm(VATUSA_ONLY)]);
+    expect(vatusaCalls).toEqual([`/user/${CID_VATUSA}`]);
   });
 
   it.each([
@@ -133,14 +147,14 @@ describe('enqueueDirect by CID', () => {
   it.each([['abc'], [''], ['12345678901'], ['-1'], ['1000001\n'], [1000001], [null], [{}]])('refuses a malformed CID: %j', async (cid) => {
     await expect(larry.enqueueDirect({ cid, content: 'psst' } as never)).rejects.toThrow(`"${cid}" isn't a CID`);
     expect(env.LARRY_QUEUE.sent).toEqual([]);
-    expect(env.IDENTITY.apiCalls).toEqual([]);
+    askedNobody();
   });
 
   it('refuses a bad message before looking anyone up, account or not', async () => {
     for (const cid of [CID_VATUSA, CID_NONE]) await expect(larry.enqueueDirect({ cid })).rejects.toThrow('A message needs content or at least one embed');
     await expect(larry.enqueueDirect(null as never)).rejects.toThrow('Expected a message object');
     expect(env.LARRY_QUEUE.sent).toEqual([]);
-    expect(env.IDENTITY.apiCalls).toEqual([]);
+    askedNobody();
   });
 
   it("throws and queues nothing when identity can't be reached", async () => {
@@ -236,7 +250,7 @@ describe.each(channelMethods)('%s with mentionCids', (_, { call, sent }) => {
   it.each([[CID_VATUSA], [null], [{}], [['abc']], [['']], [['12345678901']], [[1000001]], [[CID_VATUSA, null]]])('refuses a malformed list: %j', async (mentionCids) => {
     await expect(call({ channel: 'events', content: 'Hello', mentionCids })).rejects.toThrow('mentionCids must be a list of CIDs, as digit strings');
     nothingSent();
-    expect(env.IDENTITY.apiCalls).toEqual([]);
+    askedNobody();
   });
 
   it('refuses a bad message before looking anyone up, mentions standing in for neither content nor embeds', async () => {
@@ -244,7 +258,7 @@ describe.each(channelMethods)('%s with mentionCids', (_, { call, sent }) => {
     await expect(call({ channel: 'events', mentionCids: [CID_VATUSA] })).rejects.toThrow('A message needs content or at least one embed');
     await expect(call({ channel: 'events', content: 5, mentionCids: [CID_VATUSA] })).rejects.toThrow('content must be a string');
     nothingSent();
-    expect(env.IDENTITY.apiCalls).toEqual([]);
+    askedNobody();
   });
 
   it("throws and sends nothing when identity can't be reached", async () => {
@@ -279,14 +293,12 @@ describe('edits with mentionCids', () => {
     await larry.enqueueEdit(edit);
     expect(writes).toEqual([expect.objectContaining({ method: 'PATCH', body: { content: 'Hello', allowed_mentions: { parse: [] } } })]);
     expect(env.LARRY_QUEUE.sent).toEqual([expect.objectContaining({ message: expect.objectContaining({ content: 'Hello', allowed_mentions: { parse: [] } }) })]);
-    expect(env.IDENTITY.apiCalls).toEqual([]);
+    askedNobody();
   });
 
-  it("don't have it in the type", () => {
-    // @ts-expect-error mentionCids is send()'s and enqueue()'s.
-    const typed: ChannelEdit = { channel: 'events', messageId: '555555555555555555', content: 'Hello', mentionCids: [] };
-    expect(typed).toBeTruthy();
-  });
+  // Checked by `npm run typecheck`, not by a test.
+  // @ts-expect-error mentionCids is send()'s and enqueue()'s.
+  void ({ channel: 'events', messageId: '555555555555555555', content: 'Hello', mentionCids: [] } satisfies ChannelEdit);
 });
 
 describe('deprecated Discord IDs', () => {
@@ -294,63 +306,111 @@ describe('deprecated Discord IDs', () => {
   const messageId = '555555555555555555';
   const deprecations = () => vi.mocked(console.warn).mock.calls.map((args) => args.join(' ')).filter((line) => line.startsWith('deprecated'));
 
-  /** The server with a room sendToChannel() may post to. */
-  function withRoom() {
+  const DM = '700000000000000003';
+
+  /** The server with a room sendToChannel() may post to, and a DM channel for anyone larry opens one with. */
+  function withRooms() {
     writes = fakeVatusaAndDiscord(vatusaLists(), { roles: [], members: [], channels: [{ id: ROOM, name: 'room', type: 0, parent_id: '310000000000000001', guild_id: GUILD }] }).writes;
+    const fetched = globalThis.fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (!url.endsWith('/users/@me/channels')) return fetched(url, init);
+        writes.push({ method: 'POST', path: '/users/@me/channels', body: JSON.parse(init!.body as string) });
+        return new Response(JSON.stringify({ id: DM }));
+      }),
+    );
   }
 
-  /** Every method that takes a message. */
-  const methods: [string, (message: object) => Promise<unknown>][] = [
-    ['send', (message) => larry.send({ channel: 'events', ...message })],
-    ['enqueue', (message) => larry.enqueue({ channel: 'events', ...message })],
-    ['editMessage', (message) => larry.editMessage({ channel: 'events', messageId, ...message })],
-    ['enqueueEdit', (message) => larry.enqueueEdit({ channel: 'events', messageId, ...message })],
-    ['sendToChannel', (message) => larry.sendToChannel({ channelId: ROOM, ...message })],
-    ['enqueueToChannel', (message) => larry.enqueueToChannel({ channelId: ROOM, ...message })],
+  type Body = { content: string; allowed_mentions: object };
+  type Handed = { discord: object[]; queue: object[] };
+
+  /** Everything Discord and the queue were handed, as JSON carries it. */
+  const handed = (): Handed => JSON.parse(JSON.stringify({ discord: writes, queue: env.LARRY_QUEUE.sent }));
+  const posts = (method: string, path: string) => (bodies: Body[]): Handed => ({ discord: bodies.map((body) => ({ method, path, body })), queue: [] });
+  const jobs = (job: object) => (bodies: Body[]): Handed => ({ discord: [], queue: bodies.map((message) => ({ ...job, message })) });
+  /** An edit pings nobody, whatever it was given. */
+  const pingless = (expected: (bodies: Body[]) => Handed) => (bodies: Body[]) => expected(bodies.map((body) => ({ ...body, allowed_mentions: { parse: [] } })));
+
+  /** Every method that takes a message: the call, and what Discord or the queue should be handed for the messages given. */
+  const methods: [string, (message: object) => Promise<unknown>, (bodies: Body[]) => Handed][] = [
+    ['send', (message) => larry.send({ channel: 'events', ...message }), posts('POST', `/channels/${EVENTS}/messages`)],
+    ['enqueue', (message) => larry.enqueue({ channel: 'events', ...message }), jobs({ target: { channelId: EVENTS } })],
+    ['editMessage', (message) => larry.editMessage({ channel: 'events', messageId, ...message }), pingless(posts('PATCH', `/channels/${EVENTS}/messages/${messageId}`))],
+    ['enqueueEdit', (message) => larry.enqueueEdit({ channel: 'events', messageId, ...message }), pingless(jobs({ target: { channelId: EVENTS }, edit: messageId }))],
+    ['sendToChannel', (message) => larry.sendToChannel({ channelId: ROOM, ...message }), posts('POST', `/channels/${ROOM}/messages`)],
+    ['enqueueToChannel', (message) => larry.enqueueToChannel({ channelId: ROOM, ...message }), jobs({ target: { channelId: ROOM } })],
   ];
   const direct: typeof methods = [
-    ['sendDirect', (message) => larry.sendDirect({ userId: STALE, ...message })],
-    ['enqueueDirect', (message) => larry.enqueueDirect({ userId: STALE, ...message })],
+    [
+      'sendDirect',
+      (message) => larry.sendDirect({ userId: STALE, ...message }),
+      // The DM is opened before each post to it.
+      (bodies) => ({
+        discord: bodies.flatMap((body) => [
+          { method: 'POST', path: '/users/@me/channels', body: { recipient_id: STALE } },
+          { method: 'POST', path: `/channels/${DM}/messages`, body },
+        ]),
+        queue: [],
+      }),
+    ],
+    ['enqueueDirect', (message) => larry.enqueueDirect({ userId: STALE, ...message }), jobs({ target: { userId: STALE } })],
   ];
-  const done = () => expect(writes.length + env.LARRY_QUEUE.sent.length).toBeGreaterThan(0);
 
-  it.each(methods)('%s logs allowedMentions.users once, with no ID, and still works', async (method, call) => {
-    withRoom();
+  it.each(methods)('%s logs allowedMentions.users once, with no ID, and still works', async (method, call, expected) => {
+    withRooms();
     await call({ content: 'Hello', allowedMentions: { users: [STALE, LINKED] } });
     expect(deprecations()).toEqual([`deprecated: ${method} by Discord ID`]);
-    done();
+    expect(handed()).toEqual(expected([{ content: 'Hello', allowed_mentions: { users: [STALE, LINKED] } }]));
   });
 
-  it.each(direct)('%s logs userId once, with allowedMentions.users or not, and still works', async (method, call) => {
-    // sendDirect() opens the DM before posting to it.
-    const fetched = globalThis.fetch;
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => (url.endsWith('/users/@me/channels') ? new Response(JSON.stringify({ id: ROOM })) : fetched(url, init))));
-    await call({ content: 'Hello' });
-    expect(deprecations()).toEqual([`deprecated: ${method} by Discord ID`]);
-    await call({ content: 'Hello', allowedMentions: { users: [STALE] } });
-    expect(deprecations()).toHaveLength(2);
-    done();
+  it.each(direct)('%s logs userId once, with allowedMentions.users or not, and still works', async (method, call, expected) => {
+    withRooms();
+    const line = `deprecated: ${method} by Discord ID`;
+    await call({ content: 'First' });
+    expect(deprecations()).toEqual([line]);
+    await call({ content: 'Second', allowedMentions: { users: [STALE] } });
+    expect(deprecations()).toEqual([line, line]);
+    expect(handed()).toEqual(
+      expected([
+        { content: 'First', allowed_mentions: { parse: ['users'] } },
+        { content: 'Second', allowed_mentions: { users: [STALE] } },
+      ]),
+    );
   });
 
   it('logs allowedMentions.users on a DM by CID', async () => {
     expect(await larry.enqueueDirect({ cid: CID_VATUSA, content: 'psst', allowedMentions: { users: [STALE] } })).toBe('queued');
     expect(deprecations()).toEqual(['deprecated: enqueueDirect by Discord ID']);
+    expect(handed()).toEqual(jobs({ target: { userId: VATUSA_ONLY } })([{ content: 'psst', allowed_mentions: { users: [STALE] } }]));
   });
 
-  it.each(methods)("%s doesn't log roles, parse, or no allowedMentions", async (_, call) => {
-    withRoom();
-    await call({ content: 'Hello' });
-    await call({ content: 'Hello', allowedMentions: { parse: ['users', 'everyone'], roles: ['600000000000000001'] } });
+  it.each(methods)("%s doesn't log roles, parse, or no allowedMentions", async (_, call, expected) => {
+    withRooms();
+    await call({ content: 'First' });
+    await call({ content: 'Second', allowedMentions: { parse: ['users', 'everyone'], roles: ['600000000000000001'] } });
     expect(deprecations()).toEqual([]);
-    done();
+    expect(handed()).toEqual(
+      expected([
+        { content: 'First', allowed_mentions: { parse: ['users'] } },
+        { content: 'Second', allowed_mentions: { parse: ['users', 'everyone'], roles: ['600000000000000001'] } },
+      ]),
+    );
   });
 
   it("doesn't log cid or mentionCids", async () => {
-    await larry.enqueueDirect({ cid: CID_VATUSA, content: 'psst' });
-    await larry.enqueueDirect({ cid: CID_NONE, content: 'psst' });
+    expect(await larry.enqueueDirect({ cid: CID_VATUSA, content: 'psst' })).toBe('queued');
+    expect(await larry.enqueueDirect({ cid: CID_NONE, content: 'psst' })).toBe('no-account');
     await larry.send({ channel: 'events', content: 'Hello', mentionCids: [CID_VATUSA] });
     await larry.enqueue({ channel: 'events', content: 'Hello', mentionCids: [] });
     expect(deprecations()).toEqual([]);
+    expect(handed()).toEqual({
+      discord: [{ method: 'POST', path: `/channels/${EVENTS}/messages`, body: { content: `<@${VATUSA_ONLY}>\nHello`, allowed_mentions: { parse: [], users: [VATUSA_ONLY] } } }],
+      queue: [
+        { target: { userId: VATUSA_ONLY }, message: { content: 'psst', allowed_mentions: { parse: ['users'] } } },
+        { target: { channelId: EVENTS }, message: { content: 'Hello', allowed_mentions: { parse: [], users: [] } } },
+      ],
+    });
   });
 
   it('is never reported to Discord as an error', async () => {
@@ -359,7 +419,11 @@ describe('deprecated Discord IDs', () => {
     await larry.enqueueDirect({ userId: STALE, content: 'psst' });
     await larry.send({ channel: 'events', content: 'Hello', allowedMentions: { users: [STALE] } });
     expect(deprecations()).toHaveLength(2);
-    expect(writes.map((write) => write.path)).toEqual([`/channels/${EVENTS}/messages`]);
+    // The one message sent and the one queued, and no report.
+    expect(handed()).toEqual({
+      discord: [{ method: 'POST', path: `/channels/${EVENTS}/messages`, body: { content: 'Hello', allowed_mentions: { users: [STALE] } } }],
+      queue: [{ target: { userId: STALE }, message: { content: 'psst', allowed_mentions: { parse: ['users'] } } }],
+    });
   });
 
   it('a request that is no object is refused as before', async () => {
@@ -367,6 +431,7 @@ describe('deprecated Discord IDs', () => {
       await expect((call as (request: unknown) => Promise<unknown>).call(larry, null)).rejects.toThrow('Expected a message object');
     }
     expect(deprecations()).toEqual([]);
+    expect(handed()).toEqual({ discord: [], queue: [] });
   });
 });
 
