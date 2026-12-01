@@ -1,7 +1,8 @@
+import { isCid } from './cid';
 import type { GroupNotice, GroupPost, GroupPostResult } from './client/api';
 import { effectiveMode, findSource, groupRecord, refreshSource } from './groups';
 import { prepareChannelIdSend } from './managed-channels';
-import { accountFor, isCid } from './people';
+import { accountFor } from './people';
 import { discordPlatform } from './platforms/discord';
 import { syncNow, type RoleSyncEnv } from './role-sync';
 
