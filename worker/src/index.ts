@@ -37,6 +37,14 @@ async function reported<T>(env: SendEnv, ctx: ExecutionContext, method: string, 
   }
 }
 
+/**
+ * Log a call that names people by Discord ID (`userId`, `allowedMentions.users`), which the client types deprecate:
+ * one line a call, with no ID in it. Only a log line, so it isn't reported to ERROR_CHANNEL_ID.
+ */
+function logDiscordIds(method: string, ...given: unknown[]): void {
+  if (given.some((value) => value != null)) console.warn(`deprecated: ${method} by Discord ID`);
+}
+
 type Env = SendEnv & RoleSyncEnv & RoutesEnv;
 
 /**
@@ -45,26 +53,32 @@ type Env = SendEnv & RoleSyncEnv & RoutesEnv;
  */
 export default class Larry extends WorkerEntrypoint<Env> implements LarryRpc {
   send(request: ChannelSend) {
+    logDiscordIds('send', request?.allowedMentions?.users);
     return reported(this.env, this.ctx, 'send()', async () => sendNow(this.env, 'channel', await withMentions(this.env, request)));
   }
 
   sendDirect(request: DirectSend) {
+    logDiscordIds('sendDirect', request?.userId, request?.allowedMentions?.users);
     return reported(this.env, this.ctx, 'sendDirect()', () => sendNow(this.env, 'direct', request));
   }
 
   enqueue(request: ChannelSend) {
+    logDiscordIds('enqueue', request?.allowedMentions?.users);
     return reported(this.env, this.ctx, 'enqueue()', async () => enqueue(this.env, 'channel', await withMentions(this.env, request)));
   }
 
   enqueueDirect(request: DirectEnqueue) {
+    logDiscordIds('enqueueDirect', request?.userId, request?.allowedMentions?.users);
     return reported(this.env, this.ctx, 'enqueueDirect()', () => enqueueDirect(this.env, request));
   }
 
   editMessage(request: ChannelEdit) {
+    logDiscordIds('editMessage', request?.allowedMentions?.users);
     return reported(this.env, this.ctx, 'editMessage()', () => editNow(this.env, request));
   }
 
   enqueueEdit(request: ChannelEdit) {
+    logDiscordIds('enqueueEdit', request?.allowedMentions?.users);
     return reported(this.env, this.ctx, 'enqueueEdit()', () => enqueueEdit(this.env, request));
   }
 
@@ -85,10 +99,12 @@ export default class Larry extends WorkerEntrypoint<Env> implements LarryRpc {
   }
 
   sendToChannel(request: ChannelIdSend) {
+    logDiscordIds('sendToChannel', request?.allowedMentions?.users);
     return reported(this.env, this.ctx, 'sendToChannel()', async () => sendJob(this.env, await prepareChannelIdSend(this.env, request)));
   }
 
   enqueueToChannel(request: ChannelIdSend) {
+    logDiscordIds('enqueueToChannel', request?.allowedMentions?.users);
     return reported(this.env, this.ctx, 'enqueueToChannel()', async () => {
       // DEBUG (hung enqueueToChannel): remove once the hang is found.
       const started = Date.now();

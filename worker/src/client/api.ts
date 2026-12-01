@@ -4,7 +4,10 @@ import type { APIEmbed } from 'discord-api-types/v10';
 export type AllowedMentions = {
   /** Kinds of mention in the content that ping. */
   parse?: ('users' | 'roles' | 'everyone')[];
-  /** User IDs that may ping (not with `parse: ['users']`). */
+  /**
+   * User IDs that may ping (not with `parse: ['users']`).
+   * @deprecated Use `mentionCids` on send()/enqueue().
+   */
   users?: string[];
   /** Role IDs that may ping (not with `parse: ['roles']`). */
   roles?: string[];
@@ -77,7 +80,10 @@ export type MessageRef = {
 
 /** A private message to a user. */
 export type DirectSend = Message & {
-  /** The user's Discord ID. They must share a server with Larry and allow DMs from it. */
+  /**
+   * The user's Discord ID. They must share a server with Larry and allow DMs from it.
+   * @deprecated Use `cid` on enqueueDirect().
+   */
   userId: string;
 };
 
