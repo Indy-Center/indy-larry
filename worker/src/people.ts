@@ -1,14 +1,10 @@
+import { isCid } from './cid';
 import type { ChannelSend, DirectEnqueue, DirectEnqueueResult } from './client/api';
 import { discordPlatform, type DiscordRef } from './platforms/discord';
 import { memberLookups, type RoleSyncEnv } from './role-sync';
 import { checkMessage, enqueue, prepare } from './send';
 
-/** People named by CID in a call: the CID check, the Discord account each has, and the methods that take them. */
-
-/** Whether a caller's value is a CID as callers send them: a digit string. */
-export function isCid(value: unknown): value is string {
-  return typeof value === 'string' && /^\d{1,10}$/.test(value);
-}
+/** People named by CID in a call: the Discord account each has, and the message methods that take them. */
 
 /**
  * The Discord account to use for a CID, by the role sync's rule (discordIdFor), or null when they have none.

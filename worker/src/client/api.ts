@@ -108,7 +108,7 @@ export type ChannelIdSend = Message & {
   channelId: string;
 };
 
-/** One role and who should hold it. */
+/** One role and who should hold it: give one of `members` and `memberCids`. */
 export type RoleSync = {
   /** The caller's own name for this entry, echoed back in the result. */
   key: string;
@@ -125,14 +125,32 @@ export type RoleSync = {
    * that already exists, so a colour chosen in Discord is never overwritten. Leave it out for no colour.
    */
   color?: string;
-  /** Discord user IDs who should hold the role. Someone not in the server is reported and can be tried again later. */
-  members: string[];
   /**
    * True: **everyone not listed loses the role**, however they got it. False: Larry only adds, and
    * never takes the role from anyone. Required, because one of those is destructive.
    */
   exclusive: boolean;
-};
+} & (
+  | {
+      /**
+       * Discord user IDs who should hold the role. Someone not in the server is reported and can be tried again later.
+       * @deprecated Use `memberCids`.
+       */
+      members: string[];
+      memberCids?: undefined;
+    }
+  | {
+      /**
+       * CIDs (digit strings) of the members who should hold the role; `[]` means nobody. Each is placed on the
+       * Discord account the role sync uses for them: the one they linked, else the one VATUSA holds. The
+       * result's `cids` says who couldn't be placed. A CID with no account holds nothing up: with `exclusive`,
+       * everyone else still loses the role. While identity or VATUSA can't be asked about any of the entry's
+       * CIDs, **the entry removes nobody** in that call.
+       */
+      memberCids: string[];
+      members?: undefined;
+    }
+);
 
 export type RolesSync = {
   roles: RoleSync[];
@@ -151,9 +169,28 @@ export type RoleSyncResult = {
   added: string[];
   /** User IDs the role was taken from (or would be). Always empty unless `exclusive`. */
   removed: string[];
-  /** Wanted members Discord does not have in the server. */
+  /** User IDs of wanted members Discord does not have in the server. */
   notInServer: string[];
-  /** Why this role could not be synced. The others are unaffected. */
+  /**
+   * Only for an entry with `memberCids`: the CIDs who weren't placed, as the caller gave them, each member
+   * once. With `error`, `notInServer` holds only those found before it failed.
+   */
+  cids?: {
+    /** No Discord account: no one to give the role to. */
+    noAccount: string[];
+    /** Their account isn't in the server; it is in the result's own `notInServer`, as a Discord ID. */
+    notInServer: string[];
+    /**
+     * Identity or VATUSA couldn't be asked about them. Any here means this entry removed nobody. When every CID
+     * in the call fails, Larry also reports it in its error channel, naming nobody; the call still succeeds.
+     */
+    failed: string[];
+  };
+  /**
+   * Why this role could not be synced. The others are unaffected. An entry for a role that an earlier entry in
+   * the call already reached, by ID or name and whatever became of that one, gets `Another entry in this call
+   * already has this role` and changes nothing: the first entry's list is the one that counts.
+   */
   error?: string;
 };
 
@@ -190,7 +227,7 @@ export type DeleteResult = { dryRun: boolean; deleted: Deletion[] };
 export type Sent = { channelId: string; messageId: string };
 
 /**
- * Larry's RPC surface, version 2.1.0. Every method checks the message first and throws for an unknown
+ * Larry's RPC surface, version 2.2.0. Every method checks the message first and throws for an unknown
  * channel, a bad user ID or CID, an empty message or one over Discord's limits.
  */
 export interface LarryRpc extends Rpc.WorkerEntrypointBranded {
@@ -224,8 +261,11 @@ export interface LarryRpc extends Rpc.WorkerEntrypointBranded {
   /** Queue the same deletion and return once it's queued. Delivery retries rate limits and Discord outages. */
   enqueueDelete(request: MessageRef): Promise<void>;
   /**
-   * Make each role's membership match what is asked for, and report what changed. One role failing
-   * does not stop the rest. Refuses roles that carry moderation permissions. Throws if `GUILD_ID` isn't set.
+   * Make each role's membership match what is asked for, and report what changed. Each role's members are
+   * given by CID, or by Discord ID (deprecated). While identity or VATUSA can't be asked about one of a role's
+   * CIDs, its entry removes nobody in that call. One role failing does not stop the rest. One role takes one
+   * entry: a second that reaches it gets an `error` and changes nothing. Refuses roles that carry moderation
+   * permissions. Throws if `GUILD_ID` isn't set.
    */
   syncRoles(request: RolesSync): Promise<RolesResult>;
   /**
