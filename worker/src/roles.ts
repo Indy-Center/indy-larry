@@ -137,24 +137,44 @@ export async function getMember(token: string, guild: string, userId: string): P
  */
 export type AccountLookup = (cid: number) => Promise<{ id: string } | null>;
 
+/** The whole message of identity.ts's and lookups.ts's errors for an answer that isn't OK, in a lookup by CID: the service and the status. */
+const ANSWERED = /^(?:(identity)'s (?:\/oauth\/token|GET \/api\/users\/\d+|GET \/api\/users\?discord_id)|(VATUSA)'s \/user\/\d+) answered ([1-5]\d\d)$/;
+const KNOWN_ERRORS = { TypeError, SyntaxError, RangeError, ReferenceError, DOMException };
+
+/**
+ * What a lookup threw, as the log may show it: the service and status it answered, else a built-in error's class, else
+ * "Error" or "unknown error". Nothing else of it is kept, since its text can name a person, their CID or account, or
+ * quote an answer's body. Never throws, whatever was thrown.
+ */
+function failureLabel(thrown: unknown): string {
+  try {
+    if (!(thrown instanceof Error)) return 'unknown error';
+    const { message } = thrown;
+    const answered = typeof message === 'string' ? ANSWERED.exec(message) : null;
+    if (answered) return `${answered[1] ?? answered[2]} answered ${answered[3]}`;
+    return Object.entries(KNOWN_ERRORS).find(([, known]) => thrown instanceof known)?.[0] ?? 'Error';
+  } catch {
+    return 'unknown error';
+  }
+}
+
 /**
  * The account ID of each CID in the request's `memberCids`, null for one with none. One whose lookup fails is left
- * out. Each is looked up once, one after another. Failures get one log line, with no CID or Discord ID in it.
+ * out. Each is looked up once, one after another. Failures get one log line: how many, and each failureLabel() once.
  */
 async function lookUpAccounts(roles: RoleSync[], accountFor: AccountLookup): Promise<Map<number, string | null>> {
   const accounts = new Map<number, string | null>();
   const cids = new Set(roles.flatMap((role) => role.memberCids ?? []).map(Number));
-  const reasons = new Set<string>();
+  const failures = new Set<string>();
   for (const cid of cids) {
     try {
       accounts.set(cid, (await accountFor(cid))?.id ?? null);
     } catch (error) {
-      // An error's text can name the CID or account asked about.
-      reasons.add(String(error).replace(/\d{4,}/g, '#'));
+      failures.add(failureLabel(error));
     }
   }
-  if (reasons.size > 0) {
-    console.warn(`syncRoles: ${cids.size - accounts.size} of ${cids.size} CIDs couldn't be looked up, so the roles they are listed for lose nobody: ${[...reasons].join('; ')}`);
+  if (failures.size > 0) {
+    console.warn(`syncRoles: ${cids.size - accounts.size} of ${cids.size} CIDs couldn't be looked up, so the roles they are listed for lose nobody: ${[...failures].join('; ')}`);
   }
   return accounts;
 }

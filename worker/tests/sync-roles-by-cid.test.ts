@@ -108,6 +108,24 @@ const took = (id: string, role = ROLE) => `DELETE members/${id}/roles/${role}`;
 /** A role sync run, so the newest run's lists are kept. */
 const cron = () => larry.scheduled({ cron: '*/15 * * * *', scheduledTime: Date.now(), noRetry() {} } as ScheduledController);
 
+const ERRORS = '300000000000000009';
+
+/**
+ * Turn on error reports to a channel. The answer gives what has been posted there, once every report the calls so
+ * far have started is out (index.ts hands each one to waitUntil).
+ */
+function withErrorChannel() {
+  resetErrorMemory();
+  Object.assign(env, { ERROR_CHANNEL_ID: ERRORS });
+  const sending: Promise<unknown>[] = [];
+  larry = new Larry({ waitUntil: (promise: Promise<unknown>) => void sending.push(promise) } as ExecutionContext, env as never);
+  return async () => {
+    expect(sending).not.toEqual([]);
+    await Promise.all(sending);
+    return writes.filter(({ path }) => path === `/channels/${ERRORS}/messages`);
+  };
+}
+
 /** Nobody was looked up, and Discord wasn't asked for anything. */
 function nothingDone() {
   expect(env.IDENTITY.apiCalls).toEqual([]);
@@ -426,19 +444,99 @@ describe('a lookup that fails', () => {
     expect(asked()).toEqual([took(STRANGER)]);
   });
 
-  it('is logged without a CID or Discord ID, each reason once, and is no error report', async () => {
-    resetErrorMemory();
-    Object.assign(env, { ERROR_CHANNEL_ID: '300000000000000009' });
+  it('is logged once a call, each reason once, and nothing is posted to the error channel', async () => {
+    const reports = withErrorChannel();
     outside(server(), [CID_VATUSA, CID_OTHER]);
     await sync({ roles: [byCid([CID_VATUSA, CID_OTHER, CID_NONE]), byCid([CID_VATUSA], second)] });
-    expect(vi.mocked(console.warn).mock.calls).toEqual([["syncRoles: 2 of 3 CIDs couldn't be looked up, so the roles they are listed for lose nobody: Error: VATUSA's /user/# answered 503"]]);
+    expect(vi.mocked(console.warn).mock.calls).toEqual([["syncRoles: 2 of 3 CIDs couldn't be looked up, so the roles they are listed for lose nobody: VATUSA answered 503"]]);
     expect(console.error).not.toHaveBeenCalled();
+    expect(await reports()).toEqual([]);
     expect(asked()).toEqual([]);
   });
 });
 
+describe("the log line of lookups that fail", () => {
+  // CIDs of a digit or two, and what a failure's text could carry.
+  const CIDS = ['7', '42'];
+  const PRIVATE = ['7', '42', 'Jane', 'jane@example.com', 'secret-token', VATUSA_ONLY];
+  const TEXT = `Jane Doe <jane@example.com> CID 42 secret-token ${VATUSA_ONLY}`;
+
+  /** identity throws `thrown` for everyone. */
+  const identityThrows = (thrown: unknown) => {
+    env.IDENTITY.fetch = (async () => {
+      throw thrown;
+    }) as never;
+  };
+
+  /** identity gives a token, then answers every lookup with this. */
+  const identityAnswers = (answer: () => Response) => {
+    const { fetch } = env.IDENTITY;
+    env.IDENTITY.fetch = (async (input: string, init: RequestInit) => (input.includes('/oauth/token') ? fetch(input, init) : answer())) as never;
+  };
+
+  /** VATUSA answers every per-user lookup with this. */
+  const vatusaAnswers = (body: string) => {
+    const { fetch } = globalThis;
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => (url.includes('/v2/user/') ? new Response(body) : fetch(url, init)));
+  };
+
+  const error = (message: unknown, extra: object = {}) => Object.defineProperties(new Error(), { message: { value: message }, ...Object.getOwnPropertyDescriptors(extra) });
+
+  class JaneDoeError extends Error {}
+
+  const cases: [string, string, () => void][] = [
+    ['VATUSA answering an error', 'VATUSA answered 503', () => outside({ members: [holder(STRANGER, ROLE)] }, CIDS)],
+    ['identity refusing a token', 'identity answered 503', () => (env.IDENTITY.down = true)],
+    ['identity answering an error', 'identity answered 500', () => identityAnswers(() => new Response(TEXT, { status: 500 }))],
+    ["identity's answer about a Discord ID being an error", 'identity answered 502', () => identityThrows(new Error("identity's GET /api/users?discord_id answered 502"))],
+    ["identity's body not being JSON", 'SyntaxError', () => identityAnswers(() => new Response(TEXT))],
+    ["VATUSA's body not being JSON", 'SyntaxError', () => vatusaAnswers(TEXT)],
+    ["VATUSA's record having no CID", 'Error', () => vatusaAnswers('{}')],
+    ['a network failure', 'TypeError', () => identityThrows(new TypeError(TEXT))],
+    ['a timeout', 'DOMException', () => identityThrows(new DOMException(TEXT, 'TimeoutError'))],
+    ['an error with text of its own', 'Error', () => identityThrows(new Error(TEXT))],
+    ['an error whose class or name names someone', 'Error', () => identityThrows(Object.assign(new JaneDoeError(TEXT), { name: 'Jane' }))],
+    ['an error with a constructor of its own', 'Error', () => identityThrows(error('', { constructor: { name: 'Jane' } }))],
+    ["text after one of larry's own messages", 'Error', () => identityThrows(new Error(`identity's GET /api/users/42 answered 503 ${TEXT}`))],
+    ["a line after one of larry's own messages", 'Error', () => identityThrows(new Error("VATUSA's /user/42 answered 503\nJane"))],
+    ["text before one of larry's own messages", 'Error', () => identityThrows(new Error("Jane: VATUSA's /user/42 answered 503"))],
+    ["another path in one of larry's own messages", 'Error', () => identityThrows(new Error("VATUSA's /user/Jane answered 503"))],
+    ['a status that is none', 'Error', () => identityThrows(new Error("VATUSA's /user/42 answered 742"))],
+    ['a message that is no string', 'Error', () => identityThrows(error({ toString: () => TEXT }))],
+    ['a message that throws', 'unknown error', () => identityThrows(error('', { get message() { throw new Error(TEXT); } }))],
+    ['a null-prototype object', 'unknown error', () => identityThrows(Object.assign(Object.create(null), { message: TEXT }))],
+    ['an object whose prototype cannot be read', 'unknown error', () => identityThrows(new Proxy({}, { getPrototypeOf: () => { throw new Error(TEXT); } }))],
+    ['a string', 'unknown error', () => identityThrows(TEXT)],
+    ["a string like one of larry's own messages", 'unknown error', () => identityThrows("VATUSA's /user/42 answered 503")],
+    ['a number', 'unknown error', () => identityThrows(42)],
+    ['a symbol', 'unknown error', () => identityThrows(Symbol('Jane'))],
+    ['undefined', 'unknown error', () => identityThrows(undefined)],
+    ['null', 'unknown error', () => identityThrows(null)],
+    ['a plain object', 'unknown error', () => identityThrows({ message: TEXT, name: 'Jane', toString: () => TEXT })],
+  ];
+
+  it.each(cases)('names no one and quotes nothing, and the call goes on, for %s', async (_, label, fail) => {
+    outside({ members: [holder(STRANGER, ROLE)] });
+    fail();
+    const { roles } = await sync({ roles: [byCid(CIDS)] });
+    expect(roles[0]).toEqual({ key: 'event', roleId: ROLE, role: 'found', added: [], removed: [], notInServer: [], cids: { noAccount: [], notInServer: [], failed: CIDS } });
+    expect(vi.mocked(console.warn).mock.calls).toEqual([[`syncRoles: 2 of 2 CIDs couldn't be looked up, so the roles they are listed for lose nobody: ${label}`]]);
+    const line = String(vi.mocked(console.warn).mock.calls[0]);
+    for (const text of PRIVATE) expect(line).not.toContain(text);
+    expect(console.error).not.toHaveBeenCalled();
+  });
+
+  it('has each kind of failure once', async () => {
+    outside({ members: [holder(STRANGER, ROLE)] }, CIDS);
+    const { fetch } = env.IDENTITY;
+    env.IDENTITY.fetch = (async (input: string, init: RequestInit) => (input.endsWith('/api/users/8') ? new Response(TEXT) : fetch(input, init))) as never;
+    await sync({ roles: [byCid(['7', '8', '42'])] });
+    expect(vi.mocked(console.warn).mock.calls).toEqual([["syncRoles: 3 of 3 CIDs couldn't be looked up, so the roles they are listed for lose nobody: VATUSA answered 503; SyntaxError"]]);
+  });
+});
+
 describe('a members entry', () => {
-  it('is as before, asking nobody and with no cids, beside an entry by CID or not', async () => {
+  it('adds, removes and reports by Discord ID, looking nobody up and with no cids, alone or beside an entry by CID', async () => {
     const byId = { key: 'second', id: ROLE_2, name: 'Second', members: [VATUSA_ONLY, LINKED], exclusive: true };
     const expected = { key: 'second', roleId: ROLE_2, role: 'found', added: [VATUSA_ONLY], removed: [STRANGER], notInServer: [LINKED] };
 
@@ -457,15 +555,27 @@ describe('a members entry', () => {
   const deprecations = () => vi.mocked(console.warn).mock.calls.map((args) => args.join(' ')).filter((line) => line.startsWith('deprecated'));
   const byId = (members: string[], key = 'second', name = 'Second') => ({ key, name, members, exclusive: false });
 
-  it('logs once a call, with no ID, however many entries have members, and is no error report', async () => {
-    resetErrorMemory();
-    Object.assign(env, { ERROR_CHANNEL_ID: '300000000000000009' });
+  it('logs once a call, with no ID, however many entries have members, and nothing is posted to the error channel', async () => {
+    const reports = withErrorChannel();
+    const line = 'deprecated: syncRoles() by Discord ID';
     outside({ members: [holder(VATUSA_ONLY), holder(LINKED)] });
     await sync({ roles: [byId([VATUSA_ONLY, LINKED]), byCid([CID_VATUSA]), byId([VATUSA_ONLY], 'third', 'Third')] });
-    expect(deprecations()).toEqual(['deprecated: syncRoles() by Discord ID']);
-    expect(asked()).toEqual([gave(VATUSA_ONLY, ROLE_2), gave(LINKED, ROLE_2), gave(VATUSA_ONLY), gave(VATUSA_ONLY, ROLE_3)]);
+    expect(deprecations()).toEqual([line]);
+    expect(await reports()).toEqual([]);
+    const changes = [gave(VATUSA_ONLY, ROLE_2), gave(LINKED, ROLE_2), gave(VATUSA_ONLY), gave(VATUSA_ONLY, ROLE_3)];
+    expect(asked()).toEqual(changes);
+
     await sync({ dryRun: true, roles: [byId([VATUSA_ONLY])] });
-    expect(deprecations()).toHaveLength(2);
+    expect(deprecations()).toEqual([line, line]);
+    expect(await reports()).toEqual([]);
+    expect(asked()).toEqual(changes);
+  });
+
+  // What the checks for no report above would see if there were one.
+  it('posts to the error channel only what the call throws', async () => {
+    const reports = withErrorChannel();
+    await expect(sync({ roles: [byId(['bob'])] })).rejects.toThrow("isn't a Discord user ID");
+    expect(await reports()).toEqual([expect.objectContaining({ body: expect.objectContaining({ content: expect.stringContaining('syncRoles() failed') }) })]);
   });
 
   it("doesn't log for memberCids, an empty members list, which names nobody, or deleteRoles()", async () => {
@@ -476,13 +586,13 @@ describe('a members entry', () => {
     expect(deprecations()).toEqual([]);
   });
 
-  it.each([[null], [undefined], [{}], [{ roles: 'event' }]])('a request that is no list of roles is refused as before: %j', async (request) => {
+  it.each([[null], [undefined], [{}], [{ roles: 'event' }]])('a request with no list of roles is refused, logging and looking up nothing: %j', async (request) => {
     await expect(sync(request as never)).rejects.toThrow('Expected { roles: [...] }');
     expect(deprecations()).toEqual([]);
     nothingDone();
   });
 
-  it('an entry that is no role, or whose members is no list, is refused as before', async () => {
+  it('is refused when it is no object, its members is no list, or a member is no Discord ID', async () => {
     await expect(sync({ roles: [null] })).rejects.toThrow('Every role needs a key');
     await expect(sync({ roles: [{ ...byId([]), members: null }] })).rejects.toThrow('Role "second" needs a members list');
     await expect(sync({ roles: [byId(['bob'])] })).rejects.toThrow(`Role "second": "bob" isn't a Discord user ID`);
