@@ -70,6 +70,21 @@ export type DirectSend = Message & {
   userId: string;
 };
 
+/** A private message to queue, to a user or (by CID) a member. Give one of `userId` and `cid`. */
+export type DirectEnqueue =
+  | (DirectSend & { cid?: undefined })
+  | (Message & {
+      /**
+       * A member's VATSIM CID, a digit string. Larry messages the Discord account the role sync uses for
+       * them: the one they linked, else the one VATUSA holds.
+       */
+      cid: string;
+      userId?: undefined;
+    });
+
+/** `'no-account'`: the CID has no Discord account, and nothing was queued. */
+export type DirectEnqueueResult = 'queued' | 'no-account';
+
 /** A message to a channel by ID. The channel must sit under a category in Larry's `CHANNEL_CATEGORIES`. */
 export type ChannelIdSend = Message & {
   /** A channel ID. */
@@ -171,8 +186,12 @@ export interface LarryRpc extends Rpc.WorkerEntrypointBranded {
    * a message Discord refuses is logged and dropped.
    */
   enqueue(request: ChannelSend): Promise<void>;
-  /** Queue a DM, like enqueue(). */
-  enqueueDirect(request: DirectSend): Promise<void>;
+  /**
+   * Queue a DM, like enqueue(), to a user's Discord ID or a member's CID. Answers `'queued'`, or
+   * `'no-account'` (queueing nothing) when the CID has no Discord account. Throws, queueing nothing, when
+   * identity or VATUSA can't be asked about a CID. A DM Discord refuses later still counts as queued.
+   */
+  enqueueDirect(request: DirectEnqueue): Promise<DirectEnqueueResult>;
   /**
    * Change a message Larry posted, now, and return it. Throws if Discord refuses, including when the
    * message has been deleted or was not Larry's.

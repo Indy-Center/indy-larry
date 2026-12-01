@@ -7,6 +7,8 @@ export type {
   DeleteRequest,
   DeleteResult,
   Deletion,
+  DirectEnqueue,
+  DirectEnqueueResult,
   DirectSend,
   Group,
   GroupNotice,

@@ -1,8 +1,9 @@
 import type { GroupNotice, GroupPost, GroupPostResult } from './client/api';
 import { effectiveMode, findSource, groupRecord, refreshSource } from './groups';
 import { prepareChannelIdSend } from './managed-channels';
+import { accountFor, isCid } from './people';
 import { discordPlatform } from './platforms/discord';
-import { memberLookups, syncNow, type RoleSyncEnv } from './role-sync';
+import { syncNow, type RoleSyncEnv } from './role-sync';
 
 /** postToGroup(), which needs the role sync as well as the groups: it syncs who it mentions before posting. */
 
@@ -56,7 +57,7 @@ export async function postToGroup(env: RoleSyncEnv, request: GroupPost): Promise
   if (typeof request.key !== 'string' || !request.key) throw new Error('key must be the group\'s key');
   const embed = checkNotice(request.notice);
   const mention = request.mention ?? [];
-  if (!Array.isArray(mention) || mention.some((cid) => typeof cid !== 'string' || !/^\d{1,10}$/.test(cid))) throw new Error('mention must be a list of CIDs, as digit strings');
+  if (!Array.isArray(mention) || !mention.every(isCid)) throw new Error('mention must be a list of CIDs, as digit strings');
 
   // Under ROLE_SYNC_MODE dry-run the mentioned members' roles wouldn't change, so they couldn't see the post.
   if (effectiveMode(env, config) !== 'live') return 'not-live';
@@ -68,7 +69,7 @@ export async function postToGroup(env: RoleSyncEnv, request: GroupPost): Promise
 
   const users: string[] = [];
   for (const cid of [...new Set(mention)].map(Number)) {
-    const account = await discordPlatform.findAccount(env, cid, memberLookups(env, cid));
+    const account = await accountFor(env, cid);
     if (!account) continue;
     await syncNow(env, discordPlatform.messageFor(cid, account));
     users.push(account.id);

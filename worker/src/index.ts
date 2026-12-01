@@ -1,9 +1,10 @@
 import { WorkerEntrypoint } from 'cloudflare:workers';
-import type { ChannelEdit, ChannelIdSend, ChannelSend, MessageRef, DeleteRequest, DirectSend, GroupPost, LarryRpc, RolesSync } from './client/api';
+import type { ChannelEdit, ChannelIdSend, ChannelSend, MessageRef, DeleteRequest, DirectEnqueue, DirectSend, GroupPost, LarryRpc, RolesSync } from './client/api';
 import { describeError, ErrorReport } from './errors';
 import { prepareChannelIdSend } from './managed-channels';
 import { postToGroup } from './group-rpc';
 import { getGroupStatus } from './groups';
+import { enqueueDirect } from './people';
 import { linkDiscord } from './platforms/discord';
 import { confirmTsLink } from './platforms/teamspeak-links';
 import { consumeRoleSync, getLinks, startRoleSync, syncMembers, unlink, type RoleSyncEnv, type RoleSyncMessage } from './role-sync';
@@ -55,8 +56,8 @@ export default class Larry extends WorkerEntrypoint<Env> implements LarryRpc {
     return reported(this.env, this.ctx, 'enqueue()', () => enqueue(this.env, 'channel', request));
   }
 
-  enqueueDirect(request: DirectSend) {
-    return reported(this.env, this.ctx, 'enqueueDirect()', () => enqueue(this.env, 'direct', request));
+  enqueueDirect(request: DirectEnqueue) {
+    return reported(this.env, this.ctx, 'enqueueDirect()', () => enqueueDirect(this.env, request));
   }
 
   editMessage(request: ChannelEdit) {
