@@ -161,8 +161,9 @@ function failureLabel(thrown: unknown): string {
 /**
  * The account ID of each CID in the request's `memberCids`, null for one with none. One whose lookup fails is left
  * out. Each is looked up once, one after another. Failures get one log line: how many, and each failureLabel() once.
+ * When every lookup fails, the line goes to `report` too.
  */
-async function lookUpAccounts(roles: RoleSync[], accountFor: AccountLookup): Promise<Map<number, string | null>> {
+async function lookUpAccounts(roles: RoleSync[], accountFor: AccountLookup, report: (text: string) => void): Promise<Map<number, string | null>> {
   const accounts = new Map<number, string | null>();
   const cids = new Set(roles.flatMap((role) => role.memberCids ?? []).map(Number));
   const failures = new Set<string>();
@@ -174,7 +175,9 @@ async function lookUpAccounts(roles: RoleSync[], accountFor: AccountLookup): Pro
     }
   }
   if (failures.size > 0) {
-    console.warn(`syncRoles: ${cids.size - accounts.size} of ${cids.size} CIDs couldn't be looked up, so the entries listing them remove nobody: ${[...failures].join('; ')}`);
+    const line = `syncRoles: ${cids.size - accounts.size} of ${cids.size} CIDs couldn't be looked up, so the entries listing them remove nobody: ${[...failures].join('; ')}`;
+    console.warn(line);
+    if (accounts.size === 0) report(line);
   }
   return accounts;
 }
@@ -199,15 +202,15 @@ function placeCids(memberCids: string[], accounts: Map<number, string | null>) {
   return { placed, noAccount, failed };
 }
 
-/** RPC: make each role's membership match, and say what changed. */
-export async function syncRoles(env: GuildEnv, request: RolesSync, accountFor: AccountLookup): Promise<RolesResult> {
+/** RPC: make each role's membership match, and say what changed. `report` takes a line for ERROR_CHANNEL_ID. */
+export async function syncRoles(env: GuildEnv, request: RolesSync, accountFor: AccountLookup, report: (text: string) => void): Promise<RolesResult> {
   const guild = guildId(env);
   const wantedRoles = checkRoles(request);
   const dryRun = request.dryRun === true;
   const token = env.DISCORD_TOKEN;
 
   // Before the server is read, so a long list of lookups doesn't leave that reading old.
-  const accounts = await lookUpAccounts(wantedRoles, accountFor);
+  const accounts = await lookUpAccounts(wantedRoles, accountFor, report);
 
   const [roles, members, me] = await Promise.all([
     discord<DiscordRole[]>(token, 'GET', `/guilds/${guild}/roles`),

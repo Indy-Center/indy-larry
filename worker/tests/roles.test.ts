@@ -4,11 +4,13 @@ import type { GuildEnv } from '../src/discord';
 import { checkRoles, deleteRoles, syncRoles as syncRolesWith } from '../src/roles';
 import { fakeDiscord, GUILD, LARRY } from './fake-discord';
 
-/** syncRoles() by Discord ID, which looks no one up. By CID is sync-roles-by-cid.test.ts. */
+/** syncRoles() by Discord ID, which looks no one up and reports nothing. By CID is sync-roles-by-cid.test.ts. */
 const syncRoles = async (env: GuildEnv, request: RolesSync) => {
   const accountFor = vi.fn(async () => null);
-  const result = await syncRolesWith(env, request, accountFor);
+  const report = vi.fn();
+  const result = await syncRolesWith(env, request, accountFor, report);
   expect(accountFor).not.toHaveBeenCalled();
+  expect(report).not.toHaveBeenCalled();
   return result;
 };
 

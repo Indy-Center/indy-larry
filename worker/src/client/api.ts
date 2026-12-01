@@ -180,7 +180,10 @@ export type RoleSyncResult = {
     noAccount: string[];
     /** Their account isn't in the server; it is in the result's own `notInServer`, as a Discord ID. */
     notInServer: string[];
-    /** Identity or VATUSA couldn't be asked about them. Any here means this entry removed nobody. */
+    /**
+     * Identity or VATUSA couldn't be asked about them. Any here means this entry removed nobody. When every CID
+     * in the call fails, Larry also reports it in its error channel, naming nobody; the call still succeeds.
+     */
     failed: string[];
   };
   /**

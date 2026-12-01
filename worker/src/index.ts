@@ -94,7 +94,14 @@ export default class Larry extends WorkerEntrypoint<Env> implements LarryRpc {
 
   syncRoles(request: RolesSync) {
     if (Array.isArray(request?.roles)) logDiscordIds('syncRoles()', ...request.roles.map((role) => role?.members));
-    return reported(this.env, this.ctx, 'syncRoles()', () => syncRoles(this.env, request, (cid) => accountFor(this.env, cid)));
+    return reported(this.env, this.ctx, 'syncRoles()', (report) =>
+      syncRoles(
+        this.env,
+        request,
+        (cid) => accountFor(this.env, cid),
+        (text) => report.add(text),
+      ),
+    );
   }
 
   deleteRoles(request: DeleteRequest) {

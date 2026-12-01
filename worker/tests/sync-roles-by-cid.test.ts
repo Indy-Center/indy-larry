@@ -526,12 +526,87 @@ describe("the log line of lookups that fail", () => {
     expect(console.error).not.toHaveBeenCalled();
   });
 
+  it.each(cases)('is all that is posted to the error channel, for %s', async (_, label, fail) => {
+    const reports = withErrorChannel();
+    outside({ members: [holder(STRANGER, ROLE)] });
+    fail();
+    await sync({ roles: [byCid(CIDS)] });
+    expect(await reports()).toEqual([
+      expect.objectContaining({
+        body: {
+          content: `⚠️ **Larry worker**\n\`\`\`\nsyncRoles: 2 of 2 CIDs couldn't be looked up, so the entries listing them remove nobody: ${label}\n\`\`\``,
+          allowed_mentions: { parse: [] },
+        },
+      }),
+    ]);
+    const posted = JSON.stringify(await reports());
+    for (const text of PRIVATE) expect(posted.replace(ERRORS, '')).not.toContain(text);
+  });
+
   it('has each kind of failure once', async () => {
     outside({ members: [holder(STRANGER, ROLE)] }, CIDS);
     const { fetch } = env.IDENTITY;
     env.IDENTITY.fetch = (async (input: string, init: RequestInit) => (input.endsWith('/api/users/8') ? new Response(TEXT) : fetch(input, init))) as never;
     await sync({ roles: [byCid(['7', '8', '42'])] });
     expect(vi.mocked(console.warn).mock.calls).toEqual([["syncRoles: 3 of 3 CIDs couldn't be looked up, so the entries listing them remove nobody: VATUSA answered 503; SyntaxError"]]);
+  });
+});
+
+describe('a call whose every lookup fails', () => {
+  const second = { key: 'second', id: ROLE_2, name: 'Second' };
+  const line = (failed: number, label = 'VATUSA answered 503') => `syncRoles: ${failed} of ${failed} CIDs couldn't be looked up, so the entries listing them remove nobody: ${label}`;
+  const posted = (text: string) => [expect.objectContaining({ body: expect.objectContaining({ content: expect.stringContaining(text) }) })];
+
+  it.each([
+    ['in one entry', [byCid([CID_VATUSA, CID_OTHER])], 2],
+    ['for a single CID', [byCid([CID_VATUSA])], 1],
+    ['across entries, with leading zeros', [byCid([CID_VATUSA]), byCid([CID_OTHER, `0${CID_VATUSA}`], second)], 2],
+    ['beside an entry by Discord ID and an empty list', [byCid([CID_VATUSA]), { key: 'second', name: 'Second', members: [LINKED], exclusive: false }, byCid([], { key: 'third', id: ROLE_3, name: 'Third' })], 1],
+  ])('is posted to the error channel once, and succeeds: %s', async (_, roles, failed) => {
+    const reports = withErrorChannel();
+    outside({ members: [holder(STRANGER, ROLE, ROLE_2)] }, [CID_VATUSA, CID_OTHER]);
+    const result = await sync({ roles });
+    for (const role of result.roles) expect(role).toMatchObject({ removed: [] });
+    for (const role of result.roles) expect(role.error).toBeUndefined();
+    expect(await reports()).toEqual(posted(line(failed)));
+  });
+
+  it('is posted in a dry run', async () => {
+    const reports = withErrorChannel();
+    outside({ members: [] }, [CID_VATUSA]);
+    expect((await sync({ dryRun: true, roles: [byCid([CID_VATUSA])] })).dryRun).toBe(true);
+    expect(await reports()).toEqual(posted(line(1)));
+  });
+
+  it('is posted once while the outage lasts, however many CIDs each call has', async () => {
+    const reports = withErrorChannel();
+    outside({ members: [] }, [CID_VATUSA, CID_OTHER]);
+    await sync({ roles: [byCid([CID_VATUSA])] });
+    await sync({ roles: [byCid([CID_VATUSA, CID_OTHER])] });
+    expect(await reports()).toEqual(posted(line(1)));
+    expect(vi.mocked(console.warn)).toHaveBeenCalledTimes(2);
+  });
+
+  it('is posted with what the call goes on to throw, in one message', async () => {
+    const reports = withErrorChannel();
+    outside({ members: [] }, [CID_VATUSA]);
+    const { fetch } = globalThis;
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => (url.endsWith('/roles') ? new Response('{"message":"Down"}', { status: 500 }) : fetch(url, init)));
+    await expect(sync({ roles: [byCid([CID_VATUSA])] })).rejects.toThrow('Discord refused: 500');
+    expect(await reports()).toEqual([expect.objectContaining({ body: expect.objectContaining({ content: expect.stringMatching(/1 of 1 CIDs[^]*syncRoles\(\) failed: [^]*Discord refused: 500/) }) })]);
+  });
+
+  it.each([
+    ['one CID has no account', [byCid([CID_VATUSA, CID_NONE])]],
+    ['one CID is placed', [byCid([CID_OTHER, CID_LINKED, CID_VATUSA])]],
+    ['another entry has a CID that is placed', [byCid([CID_VATUSA]), byCid([CID_LINKED], second)]],
+    ['nobody was looked up', [byCid([]), { key: 'second', name: 'Second', members: [LINKED], exclusive: false }]],
+    ['there are no entries', []],
+  ])('is all that is posted: nothing is when %s', async (_, roles) => {
+    const reports = withErrorChannel();
+    outside({ members: [holder(STRANGER, ROLE)] }, [CID_VATUSA, CID_OTHER]);
+    await sync({ roles });
+    expect(await reports()).toEqual([]);
   });
 });
 
