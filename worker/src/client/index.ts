@@ -1,4 +1,4 @@
-// Public types of @indy-center/indy-larry-worker 2.1.0.
+// Public types of @indy-center/indy-larry-worker 2.2.0.
 export type {
   AllowedMentions,
   ChannelEdit,

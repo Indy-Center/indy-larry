@@ -220,7 +220,7 @@ export type DeleteResult = { dryRun: boolean; deleted: Deletion[] };
 export type Sent = { channelId: string; messageId: string };
 
 /**
- * Larry's RPC surface, version 2.1.0. Every method checks the message first and throws for an unknown
+ * Larry's RPC surface, version 2.2.0. Every method checks the message first and throws for an unknown
  * channel, a bad user ID or CID, an empty message or one over Discord's limits.
  */
 export interface LarryRpc extends Rpc.WorkerEntrypointBranded {
