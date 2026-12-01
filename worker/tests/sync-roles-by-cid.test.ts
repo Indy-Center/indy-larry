@@ -448,7 +448,7 @@ describe('a lookup that fails', () => {
     const reports = withErrorChannel();
     outside(server(), [CID_VATUSA, CID_OTHER]);
     await sync({ roles: [byCid([CID_VATUSA, CID_OTHER, CID_NONE]), byCid([CID_VATUSA], second)] });
-    expect(vi.mocked(console.warn).mock.calls).toEqual([["syncRoles: 2 of 3 CIDs couldn't be looked up, so the roles they are listed for lose nobody: VATUSA answered 503"]]);
+    expect(vi.mocked(console.warn).mock.calls).toEqual([["syncRoles: 2 of 3 CIDs couldn't be looked up, so the entries listing them remove nobody: VATUSA answered 503"]]);
     expect(console.error).not.toHaveBeenCalled();
     expect(await reports()).toEqual([]);
     expect(asked()).toEqual([]);
@@ -520,7 +520,7 @@ describe("the log line of lookups that fail", () => {
     fail();
     const { roles } = await sync({ roles: [byCid(CIDS)] });
     expect(roles[0]).toEqual({ key: 'event', roleId: ROLE, role: 'found', added: [], removed: [], notInServer: [], cids: { noAccount: [], notInServer: [], failed: CIDS } });
-    expect(vi.mocked(console.warn).mock.calls).toEqual([[`syncRoles: 2 of 2 CIDs couldn't be looked up, so the roles they are listed for lose nobody: ${label}`]]);
+    expect(vi.mocked(console.warn).mock.calls).toEqual([[`syncRoles: 2 of 2 CIDs couldn't be looked up, so the entries listing them remove nobody: ${label}`]]);
     const line = String(vi.mocked(console.warn).mock.calls[0]);
     for (const text of PRIVATE) expect(line).not.toContain(text);
     expect(console.error).not.toHaveBeenCalled();
@@ -531,7 +531,115 @@ describe("the log line of lookups that fail", () => {
     const { fetch } = env.IDENTITY;
     env.IDENTITY.fetch = (async (input: string, init: RequestInit) => (input.endsWith('/api/users/8') ? new Response(TEXT) : fetch(input, init))) as never;
     await sync({ roles: [byCid(['7', '8', '42'])] });
-    expect(vi.mocked(console.warn).mock.calls).toEqual([["syncRoles: 3 of 3 CIDs couldn't be looked up, so the roles they are listed for lose nobody: VATUSA answered 503; SyntaxError"]]);
+    expect(vi.mocked(console.warn).mock.calls).toEqual([["syncRoles: 3 of 3 CIDs couldn't be looked up, so the entries listing them remove nobody: VATUSA answered 503; SyntaxError"]]);
+  });
+});
+
+describe('two entries that reach one role', () => {
+  const TAKEN = 'Another entry in this call already has this role';
+  /** ROLE's holders are someone no entry lists and VATUSA_ONLY; OTHER holds nothing. */
+  const server = (extra: Server = {}): Server => ({ members: [holder(VATUSA_ONLY, ROLE), holder(OTHER), holder(STRANGER, ROLE)], ...extra });
+  const refused = (key: string) => ({ key, roleId: null, role: 'found', added: [], removed: [], notInServer: [], error: TAKEN });
+  const noCids = { noAccount: [], notInServer: [], failed: [] };
+  /** ROLE by its ID, under a name of its own. */
+  const again = (extra: object) => ({ key: 'again', id: ROLE, name: 'Again', exclusive: true, ...extra });
+
+  it.each([
+    ['both by CID', { memberCids: [CID_VATUSA] }, { memberCids: [CID_OTHER] }],
+    ['by CID, then by Discord ID', { memberCids: [CID_VATUSA] }, { members: [OTHER] }],
+    ['by Discord ID, then by CID', { members: [VATUSA_ONLY] }, { memberCids: [CID_OTHER] }],
+    ['both by Discord ID', { members: [VATUSA_ONLY] }, { members: [OTHER] }],
+  ])('refuse the second, which changes nothing, with the first as it would be alone: %s', async (_, first, second) => {
+    for (const dryRun of [true, false]) {
+      outside(server());
+      const { roles } = await sync({ dryRun, roles: [{ key: 'event', id: ROLE, name: 'Event', exclusive: true, ...first }, again({ rename: true, ...second })] });
+      expect(roles).toEqual([
+        { key: 'event', roleId: ROLE, role: 'found', added: [], removed: [STRANGER], notInServer: [], ...('memberCids' in first ? { cids: noCids } : {}) },
+        { ...refused('again'), ...('memberCids' in second ? { cids: noCids } : {}) },
+      ]);
+      expect(asked()).toEqual(dryRun ? [] : [took(STRANGER)]);
+    }
+  });
+
+  it.each([
+    ['the first by ID and the second by name', [{ key: 'event', id: ROLE, name: 'Elsewhere' }, { key: 'again', name: 'Event' }]],
+    ['the first by name and the second by ID', [{ key: 'event', name: 'Event' }, { key: 'again', id: ROLE, name: 'Again' }]],
+  ])('refuse the second with %s', async (_, [first, second]) => {
+    outside(server());
+    const { roles } = await sync({ roles: [{ ...first, memberCids: [CID_VATUSA], exclusive: true }, { ...second, memberCids: [CID_OTHER], exclusive: true }] });
+    expect(roles).toEqual([expect.objectContaining({ roleId: ROLE, removed: [STRANGER] }), { ...refused('again'), cids: noCids }]);
+    expect(asked()).toEqual([took(STRANGER)]);
+  });
+
+  it('refuse the second when the first renamed the role', async () => {
+    for (const dryRun of [true, false]) {
+      outside(server());
+      const { roles } = await sync({ dryRun, roles: [byCid([CID_VATUSA], { name: 'Renamed', rename: true }), again({ memberCids: [CID_OTHER], rename: true })] });
+      expect(roles).toEqual([expect.objectContaining({ roleId: ROLE, renamedFrom: 'Event', removed: [STRANGER] }), { ...refused('again'), cids: noCids }]);
+      expect(asked()).toEqual(dryRun ? [] : [`PATCH roles/${ROLE}`, took(STRANGER)]);
+    }
+  });
+
+  it('refuse the second when the first created the role', async () => {
+    const CREATED = '600000000000000099';
+    outside(server());
+    const { roles } = await sync({ roles: [byCid([CID_VATUSA], { id: null, name: 'New' }), again({ id: CREATED, memberCids: [CID_OTHER] })] });
+    expect(roles).toEqual([expect.objectContaining({ roleId: CREATED, role: 'created', added: [VATUSA_ONLY] }), { ...refused('again'), cids: noCids }]);
+    expect(asked()).toEqual(['POST roles', gave(VATUSA_ONLY, CREATED)]);
+  });
+
+  it.each([
+    ['rename it', [ROLE], byCid([CID_VATUSA], { name: 'Renamed', rename: true }), [`PATCH roles/${ROLE}`]],
+    ['give it', [OTHER], byCid([CID_OTHER]), [gave(OTHER)]],
+    ['take it', [STRANGER], byCid([CID_VATUSA]), [took(STRANGER)]],
+  ])('refuse the second when Discord would not let the first %s', async (_, forbidden, first, writesAsked) => {
+    outside(server({ forbidden }));
+    const { roles } = await sync({ roles: [first, again({ memberCids: [CID_VATUSA, CID_OTHER] })] });
+    expect(roles).toEqual([expect.objectContaining({ roleId: ROLE, error: expect.stringContaining('Missing Permissions') }), { ...refused('again'), cids: noCids }]);
+    expect(asked()).toEqual(writesAsked);
+  });
+
+  it('refuse every one after the first, and the call goes on', async () => {
+    outside({ members: [holder(STRANGER, ROLE, ROLE_2)] });
+    const third = { ...again({ members: [] }), key: 'third', name: 'Third time' };
+    const { roles } = await sync({ roles: [byCid([]), again({ memberCids: [] }), third, byCid([], { key: 'second', id: ROLE_2, name: 'Second' })] });
+    expect(roles).toEqual([
+      expect.objectContaining({ key: 'event', removed: [STRANGER] }),
+      { ...refused('again'), cids: noCids },
+      refused('third'),
+      expect.objectContaining({ key: 'second', removed: [STRANGER] }),
+    ]);
+    expect(asked()).toEqual([took(STRANGER), took(STRANGER, ROLE_2)]);
+  });
+
+  it('remove nobody when the first has a lookup that fails', async () => {
+    for (const dryRun of [true, false]) {
+      outside(server(), [CID_VATUSA]);
+      const { roles } = await sync({ dryRun, roles: [byCid([CID_VATUSA]), again({ memberCids: [CID_OTHER] })] });
+      expect(roles).toEqual([
+        { key: 'event', roleId: ROLE, role: 'found', added: [], removed: [], notInServer: [], cids: { ...noCids, failed: [CID_VATUSA] } },
+        { ...refused('again'), cids: noCids },
+      ]);
+      expect(asked()).toEqual([]);
+    }
+  });
+
+  // The second entry is refused whole, so its list, looked up or not, has no say in who the first removes.
+  it('leave the second, with a lookup that fails, touching nothing, and the first going by its own list', async () => {
+    outside(server(), [CID_VATUSA]);
+    const { roles } = await sync({ roles: [byCid([CID_OTHER]), again({ memberCids: [CID_VATUSA, CID_OTHER] })] });
+    expect(roles).toEqual([
+      { key: 'event', roleId: ROLE, role: 'found', added: [OTHER], removed: [VATUSA_ONLY, STRANGER], notInServer: [], cids: noCids },
+      { ...refused('again'), cids: { ...noCids, failed: [CID_VATUSA] } },
+    ]);
+    expect(asked()).toEqual([gave(OTHER), took(VATUSA_ONLY), took(STRANGER)]);
+  });
+
+  it('say the same of a role larry refuses for both', async () => {
+    outside(server({ roles: [{ id: ROLE, name: 'Event', permissions: String(1n << 3n) }] }));
+    const { roles } = await sync({ roles: [byCid([CID_VATUSA]), again({ members: [OTHER] })] });
+    for (const result of roles) expect(result).toMatchObject({ roleId: null, added: [], removed: [], error: expect.stringContaining('moderation permissions') });
+    expect(asked()).toEqual([]);
   });
 });
 

@@ -174,7 +174,7 @@ async function lookUpAccounts(roles: RoleSync[], accountFor: AccountLookup): Pro
     }
   }
   if (failures.size > 0) {
-    console.warn(`syncRoles: ${cids.size - accounts.size} of ${cids.size} CIDs couldn't be looked up, so the roles they are listed for lose nobody: ${[...failures].join('; ')}`);
+    console.warn(`syncRoles: ${cids.size - accounts.size} of ${cids.size} CIDs couldn't be looked up, so the entries listing them remove nobody: ${[...failures].join('; ')}`);
   }
   return accounts;
 }
@@ -217,6 +217,8 @@ export async function syncRoles(env: GuildEnv, request: RolesSync, accountFor: A
 
   const inServer = members ? new Set(members.flatMap((member) => (member.user ? [member.user.id] : []))) : null;
   const results: RoleSyncResult[] = [];
+  // The role IDs an entry has reached, whatever became of it. A second entry for one would undo the first's members.
+  const taken = new Set<string>();
 
   for (const wanted of wantedRoles) {
     const byCid = wanted.memberCids && placeCids(wanted.memberCids, accounts);
@@ -245,6 +247,8 @@ export async function syncRoles(env: GuildEnv, request: RolesSync, accountFor: A
       if (role) {
         const refused = refusal(role, guild);
         if (refused) throw new Error(refused);
+        if (taken.has(role.id)) throw new Error('Another entry in this call already has this role');
+        taken.add(role.id);
         result.roleId = role.id;
         // Only a role the caller knows by ID can have drifted: one found by name already has it.
         if (wanted.rename && role.name !== name) {
@@ -257,6 +261,7 @@ export async function syncRoles(env: GuildEnv, request: RolesSync, accountFor: A
       } else {
         const created = await discord<DiscordRole>(token, 'POST', `/guilds/${guild}/roles`, { name, permissions: '0', ...(wanted.color != null ? { color: parseColor(wanted.key, wanted.color) } : {}) }, 'Role sync');
         roles.push(created);
+        taken.add(created.id);
         result.roleId = created.id;
         result.role = 'created';
       }
