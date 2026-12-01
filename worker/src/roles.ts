@@ -91,11 +91,11 @@ export function checkRoles(request: RolesSync): RoleSync[] {
     if (role.memberCids !== undefined) {
       if (!Array.isArray(role.memberCids)) throw new Error(`Role "${role.key}" needs a memberCids list`);
       for (const cid of role.memberCids) if (!isCid(cid)) throw new Error(`Role "${role.key}": "${cid}" isn't a CID`);
-      continue;
-    }
-    if (!Array.isArray(role.members)) throw new Error(`Role "${role.key}" needs a members list`);
-    for (const id of role.members) {
-      if (typeof id !== 'string' || !SNOWFLAKE.test(id)) throw new Error(`Role "${role.key}": "${id}" isn't a Discord user ID`);
+    } else {
+      if (!Array.isArray(role.members)) throw new Error(`Role "${role.key}" needs a members list`);
+      for (const id of role.members) {
+        if (typeof id !== 'string' || !SNOWFLAKE.test(id)) throw new Error(`Role "${role.key}": "${id}" isn't a Discord user ID`);
+      }
     }
   }
   return request.roles;
@@ -230,7 +230,7 @@ export async function syncRoles(env: GuildEnv, request: RolesSync, accountFor: A
       ...(byCid ? { cids: { noAccount: byCid.noAccount, notInServer: [], failed: byCid.failed } } : {}),
     };
     results.push(result);
-    const notInServer = (id: string) => {
+    const reportNotInServer = (id: string) => {
       result.notInServer.push(id);
       result.cids?.notInServer.push(...(byCid?.placed.get(id) ?? []));
     };
@@ -271,7 +271,7 @@ export async function syncRoles(env: GuildEnv, request: RolesSync, accountFor: A
 
       for (const id of toAdd) {
         if (inServer && !inServer.has(id)) {
-          notInServer(id);
+          reportNotInServer(id);
           continue;
         }
         if (dryRun || !result.roleId) {
@@ -282,7 +282,7 @@ export async function syncRoles(env: GuildEnv, request: RolesSync, accountFor: A
           await discord(token, 'PUT', `/guilds/${guild}/members/${id}/roles/${result.roleId}`, undefined, 'Role sync');
           result.added.push(id);
         } catch (error) {
-          if (error instanceof DiscordError && error.status === 404 && error.code === UNKNOWN_MEMBER) notInServer(id);
+          if (error instanceof DiscordError && error.status === 404 && error.code === UNKNOWN_MEMBER) reportNotInServer(id);
           else throw error;
         }
       }

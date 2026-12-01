@@ -254,8 +254,10 @@ export interface LarryRpc extends Rpc.WorkerEntrypointBranded {
   /** Queue the same deletion and return once it's queued. Delivery retries rate limits and Discord outages. */
   enqueueDelete(request: MessageRef): Promise<void>;
   /**
-   * Make each role's membership match what is asked for, and report what changed. One role failing
-   * does not stop the rest. Refuses roles that carry moderation permissions. Throws if `GUILD_ID` isn't set.
+   * Make each role's membership match what is asked for, and report what changed. Each role's members are
+   * given by CID, or by Discord ID (deprecated). While identity or VATUSA can't be asked about one of a role's
+   * CIDs, nobody is removed from that role in that call. One role failing does not stop the rest. Refuses
+   * roles that carry moderation permissions. Throws if `GUILD_ID` isn't set.
    */
   syncRoles(request: RolesSync): Promise<RolesResult>;
   /**
