@@ -7,6 +7,7 @@
 // controller's radios. That keeps out-of-area aircraft and the other airport's ground/tower
 // (same frequency, different place) out of the count without any airport or boundary data.
 
+const { timedFetch } = require('./http');
 const TRANSCEIVERS_URL = 'https://data.vatsim.net/v3/transceivers-data.json';
 
 const GUARD_KHZ = 121500;
@@ -28,7 +29,7 @@ const DEFAULT_RADIUS_NM = { cab: 10, tracon: 60, enroute: 250 };
 const NON_AIRCRAFT = /_(OBS|ATIS|DEL|GND|RMP|TWR|APP|DEP|CTR|FSS|TMU|SUP)$/;
 
 async function fetchTransceivers(url = TRANSCEIVERS_URL) {
-  const res = await fetch(url, { headers: { 'User-Agent': 'vnas-discord-bot' } });
+  const res = await timedFetch(url, { headers: { 'User-Agent': 'vnas-discord-bot' } });
   if (!res.ok) throw new Error(`Transceivers request failed: HTTP ${res.status}`);
   return res.json();
 }
