@@ -1,3 +1,5 @@
+const { resolvePosition } = require('./names');
+
 function alertRolesByCode(areas) {
   const byCode = new Map();
   for (const area of areas ?? []) {
@@ -80,6 +82,32 @@ function staffingOptions(cmsPositions, facilityId, online = {}, limit = MAX_OPTI
     .map((entry) => entry.p);
 }
 
+function onlinePositions(facilities) {
+  const positionIds = new Set();
+  const callsigns = new Set();
+  for (const facility of facilities ?? []) {
+    for (const c of facility.controllers) {
+      for (const p of [c, ...(c.extraPositions ?? [])]) {
+        if (p.positionId) positionIds.add(p.positionId);
+        if (p.callsign) callsigns.add(p.callsign);
+      }
+      if (c.defaultCallsign) callsigns.add(c.defaultCallsign);
+    }
+  }
+  return { positionIds, callsigns };
+}
+
+function sessionPosition(index, session) {
+  if (!index?.size || !session) return null;
+  return resolvePosition(index, session.callsign, session.positionId) ?? resolvePosition(index, session.defaultCallsign);
+}
+
+function staffingOptionsFor(index, session, facilities, limit = MAX_OPTIONS) {
+  const own = sessionPosition(index, session);
+  if (!own?.facility?.id) return [];
+  return staffingOptions([...index.byId.values()], own.facility.id, onlinePositions(facilities), limit);
+}
+
 const MINUTE = 60_000;
 const SAME_SIGNOFF_MS = 10 * MINUTE;
 const SIGNOFF_MEMORY_MS = 60 * MINUTE;
@@ -109,4 +137,4 @@ function signoffsDue(facilities, memory, now) {
   return { due, changed };
 }
 
-module.exports = { MAX_OPTIONS, alertRolesByCode, heldCodes, optInAction, alertRolesFor, isStaffable, sessionFor, staffingOptions, signoffsDue };
+module.exports = { MAX_OPTIONS, alertRolesByCode, heldCodes, optInAction, alertRolesFor, isStaffable, sessionFor, staffingOptions, onlinePositions, sessionPosition, staffingOptionsFor, signoffsDue };

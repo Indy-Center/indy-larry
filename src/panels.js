@@ -170,21 +170,41 @@ function parseZulu(value, now = Date.now()) {
 }
 
 /** The form a controller fills in after picking a request type on an area. */
-function requestModal(type, area) {
-  const modal = new ModalBuilder().setCustomId(`request:modal:${type}:${area.key}`);
+function requestModal(type, area, { session = null, options = [] } = {}) {
+  const fromSession = type === 'break' ? Boolean(session) : options.length > 0;
+  const modal = new ModalBuilder().setCustomId(`request:modal:${type}:${area.key}${fromSession ? ':s' : ''}`);
+  const stay = new LabelBuilder()
+    .setLabel(`Stay on until (Zulu HHMM) · now ${zuluNow()}Z`)
+    .setTextInputComponent(shortInput('stay', 'e.g. 0200', { min: 4, max: 4 }));
+  const reason = new LabelBuilder()
+    .setLabel('Brief reason')
+    .setTextInputComponent(shortInput('reason', 'e.g. departure push, weather', { required: false, max: 100 }));
+
   if (type === 'break') {
+    if (session) return modal.setTitle(`Break request · ${session.callsign}`.slice(0, 45)).addLabelComponents(stay);
     return modal.setTitle(`Break request · ${area.label}`).addLabelComponents(
       new LabelBuilder().setLabel('Position you need relief from').setTextInputComponent(shortInput('position', 'e.g. IND_GND', { max: 20 })),
+      stay,
+    );
+  }
+  if (options.length) {
+    return modal.setTitle(`Staffing request · ${area.label}`).addLabelComponents(
       new LabelBuilder()
-        .setLabel(`Stay on until (Zulu HHMM) · now ${zuluNow()}Z`)
-        .setTextInputComponent(shortInput('stay', 'e.g. 0200', { min: 4, max: 4 })),
+        .setLabel('Position Requested')
+        .setStringSelectMenuComponent(
+          new StringSelectMenuBuilder()
+            .setCustomId('position')
+            .setPlaceholder('Pick a position that is not open')
+            .setMinValues(1)
+            .setMaxValues(1)
+            .addOptions(options.map((p) => ({ label: `${p.callsign} · ${p.radioName ?? p.name ?? p.callsign}`.slice(0, 100), value: p.id }))),
+        ),
+      reason,
     );
   }
   return modal.setTitle(`Staffing request · ${area.label}`).addLabelComponents(
     new LabelBuilder().setLabel('Position Requested').setTextInputComponent(shortInput('position', 'e.g. IND_TWR', { max: 20 })),
-    new LabelBuilder()
-      .setLabel('Brief reason')
-      .setTextInputComponent(shortInput('reason', 'e.g. departure push, weather', { required: false, max: 100 })),
+    reason,
   );
 }
 

@@ -19,7 +19,7 @@ const {
   requestAlert,
   alertStatus,
 } = require('./panels');
-const { alertRolesByCode, heldCodes, optInAction, alertRolesFor, signoffsDue } = require('./credentials');
+const { alertRolesByCode, heldCodes, optInAction, alertRolesFor, signoffsDue, sessionFor, staffingOptionsFor } = require('./credentials');
 const { resolvePosition } = require('./names');
 
 const MINUTE = 60_000;
@@ -231,10 +231,22 @@ class Notifications {
     if (scope === 'request' && kind === 'area') {
       const area = this.area(rest[0]);
       if (!area) return this.reply(interaction, 'That area is no longer set up.');
-      // Showing the form has to be the first response, so the menu is reset when the form is sent.
-      return interaction.showModal(requestModal(interaction.values[0], area));
+      return this.openRequest(interaction, interaction.values[0], area);
     }
-    if (scope === 'request' && kind === 'modal') return this.submitRequest(interaction, rest[0], rest[1]);
+    if (scope === 'request' && kind === 'modal') return this.submitRequest(interaction, rest[0], rest[1], rest[2] === 's');
+  }
+
+  async session(userId) {
+    if (!this.config.cidOf) return null;
+    const cid = await this.config.cidOf(userId).catch(() => null);
+    return sessionFor(cid, this.facilities);
+  }
+
+  async openRequest(interaction, type, area) {
+    const session = await this.session(interaction.user.id);
+    const index = this.config.positionIndex?.() ?? null;
+    const options = type === 'staffing' && session ? staffingOptionsFor(index, session, this.facilities) : [];
+    return interaction.showModal(requestModal(type, area, { session, options }));
   }
 
   /**
@@ -388,6 +400,7 @@ class Notifications {
   }
 
   async reliefCheck(facilities, now = Date.now()) {
+    this.facilities = facilities;
     if (!this.alertChannel || !this.alertRoles.size) return;
     const { due, changed } = signoffsDue(facilities, this.state.signoffs, now);
     for (const c of due) {
@@ -418,7 +431,7 @@ class Notifications {
     if (changed || due.length) this.save();
   }
 
-  async submitRequest(interaction, type, areaKey) {
+  async submitRequest(interaction, type, areaKey, fromSession = false) {
     const area = this.area(areaKey);
     if (!area) return this.reply(interaction, 'That area is no longer set up.');
     if (interaction.isFromMessage()) await this.resetPanel(interaction, requestPanel(this.config.areas));
@@ -429,11 +442,25 @@ class Notifications {
     if (type === 'break' && !stayUntil) {
       return this.reply(interaction, `Enter the time in Zulu as four digits, like 0200. It is ${zuluNow(now)}Z now.`);
     }
-    const fields =
-      type === 'break'
-        ? { position: f.getTextInputValue('position'), stay: f.getTextInputValue('stay') }
-        : { position: f.getTextInputValue('position'), reason: f.getTextInputValue('reason') };
-    const roleIds = this.rolesForPosition({ callsign: fields.position.trim() }) ?? area.roles.map((r) => r.roleId);
+
+    let position;
+    let found = null;
+    if (fromSession && type === 'break') {
+      const session = await this.session(interaction.user.id);
+      if (!session) return this.reply(interaction, "I can't see you online any more. Pick Break again to enter the position yourself.");
+      position = session.callsign;
+      found = this.rolesForPosition({ callsign: session.callsign, positionId: session.positionId }) ?? this.rolesForPosition({ callsign: session.defaultCallsign });
+    } else if (fromSession) {
+      const picked = this.config.positionIndex?.()?.byId.get(f.getStringSelectValues('position')[0]);
+      if (!picked) return this.reply(interaction, 'That position is no longer listed. Pick Staffing again.');
+      position = picked.callsign;
+      found = alertRolesFor(picked.requiredCredentials, this.alertRoles);
+    } else {
+      position = f.getTextInputValue('position').trim();
+      found = this.rolesForPosition({ callsign: position });
+    }
+    const fields = type === 'break' ? { position, stay: f.getTextInputValue('stay') } : { position, reason: f.getTextInputValue('reason') };
+    const roleIds = found ?? area.roles.map((r) => r.roleId);
 
     const { expireMinutes } = this.config;
     const alert = {

@@ -16,6 +16,7 @@ const { Notifications, parseRoles, parseAreas } = require('./notify');
 const { IronMic } = require('./ironmicCommand');
 const { saveStateFile } = require('./stateFile');
 const { memberJoinHandler } = require('./botEvents');
+const { cidLookup } = require('./cidLookup');
 
 const config = {
   token: process.env.DISCORD_TOKEN,
@@ -128,6 +129,7 @@ let ironMic = null;
 // Join sync: tell larry's Worker when someone joins, so the role sync gives them their roles now.
 // Off unless WORKER_URL and BOT_EVENTS_SECRET are both set. It needs the Server Members intent.
 const joinSync = process.env.WORKER_URL && process.env.BOT_EVENTS_SECRET ? { workerUrl: process.env.WORKER_URL, secret: process.env.BOT_EVENTS_SECRET } : null;
+notifyConfig.cidOf = joinSync ? cidLookup(joinSync) : null;
 if (!joinSync && (process.env.WORKER_URL || process.env.BOT_EVENTS_SECRET)) {
   console.error('Join sync needs both WORKER_URL and BOT_EVENTS_SECRET; turning it off.');
 }

@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { buildNameIndex, resolvePosition } = require('../src/names');
-const { MAX_OPTIONS, alertRolesByCode, heldCodes, optInAction, alertRolesFor, isStaffable, sessionFor, staffingOptions, signoffsDue } = require('../src/credentials');
+const { MAX_OPTIONS, alertRolesByCode, heldCodes, optInAction, alertRolesFor, isStaffable, sessionFor, staffingOptions, onlinePositions, staffingOptionsFor, signoffsDue } = require('../src/credentials');
 
 const role = (label, roleId) => ({ label, roleId });
 const areas = [
@@ -138,4 +138,21 @@ test('signoffsDue forgets a sign-off an hour after its time', () => {
   const memory = { '1:p1': NOW - 61 * MIN, '2:p2': NOW - 10 * MIN };
   assert.equal(signoffsDue([], memory, NOW).changed, true);
   assert.deepEqual(Object.keys(memory), ['2:p2']);
+});
+
+test('onlinePositions lists every position someone is on, covered ones included', () => {
+  const facilities = [{ controllers: [{ callsign: 'IND_E1_APP', defaultCallsign: 'IND_E_APP', positionId: 'p4', extraPositions: [{ callsign: 'IND_GND', positionId: 'p3' }] }] }];
+  const online = onlinePositions(facilities);
+  assert.deepEqual([...online.positionIds], ['p4', 'p3']);
+  assert.deepEqual([...online.callsigns], ['IND_E1_APP', 'IND_GND', 'IND_E_APP']);
+});
+
+test('staffingOptionsFor starts from the facility of the position the requester is on', () => {
+  const index = buildNameIndex(cms);
+  const session = { callsign: 'AID_TWR', positionId: 'p2' };
+  const facilities = [{ controllers: [session, { callsign: 'IND_GND', positionId: 'p3' }] }];
+  assert.deepEqual(callsigns(staffingOptionsFor(index, session, facilities)), ['AID_GND', 'IND_E_APP', 'IND_83_CTR']);
+  assert.deepEqual(staffingOptionsFor(index, null, facilities), []);
+  assert.deepEqual(staffingOptionsFor(index, { callsign: 'XYZ_TWR' }, facilities), []);
+  assert.deepEqual(staffingOptionsFor(null, session, facilities), []);
 });

@@ -76,6 +76,21 @@ test('request forms ask for the position only: it decides who is notified', () =
   assert.deepEqual(ids(requestModal('break', tracon)), ['position', 'stay']);
 });
 
+test('a request from someone online takes the position from their session or a list', () => {
+  const ids = (modal) => modal.components.map((c) => c.component?.custom_id);
+  const session = { callsign: 'IND_GND' };
+  const brk = requestModal('break', cab, { session }).toJSON();
+  assert.equal(brk.custom_id, 'request:modal:break:cab:s');
+  assert.equal(brk.title, 'Break request · IND_GND');
+  assert.deepEqual(ids(brk), ['stay']);
+  const options = [{ id: 'p2', callsign: 'IND_E_APP', radioName: 'Indianapolis Approach' }, { id: 'p3', callsign: 'IND_83_CTR' }];
+  const staffing = requestModal('staffing', tracon, { session, options }).toJSON();
+  assert.equal(staffing.custom_id, 'request:modal:staffing:tracon:s');
+  assert.deepEqual(ids(staffing), ['position', 'reason']);
+  assert.deepEqual(staffing.components[0].component.options.map((o) => [o.label, o.value]), [['IND_E_APP · Indianapolis Approach', 'p2'], ['IND_83_CTR · IND_83_CTR', 'p3']]);
+  assert.equal(requestModal('staffing', tracon, { session, options: [] }).toJSON().custom_id, 'request:modal:staffing:tracon');
+});
+
 test('the relief panel offers Opt in and Temporary when there are alert roles', () => {
   const rows = reliefPanel(positions, { optIn: true }).toJSON().components.filter((c) => c.type === 1);
   assert.deepEqual(rows[0].components.map((c) => c.custom_id), ['relief:optin', 'relief:temp']);
