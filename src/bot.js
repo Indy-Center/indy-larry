@@ -44,6 +44,8 @@ const notifyConfig = {
   helpRoleId: process.env.HELP_ROLE_ID,
   expireMinutes: Math.max(0, Number(process.env.REQUEST_EXPIRE_MINUTES || 60) || 0),
   stateFile: path.join(__dirname, '..', 'notify.json'),
+  showNames: config.showNames,
+  positionIndex: () => names.index,
 };
 
 // The status loop deletes every other message the bot has in CHANNEL_ID, so panels and alerts need their own channel.
@@ -409,6 +411,7 @@ async function refresh() {
     const facilities = groupByFacility(feed, { ...config, activeSince });
     applyNames(await getNames(), facilities, bookings);
     const entries = board.update(facilities, bookings, new Date(), facilityTree);
+    await notifications?.reliefCheck(facilities).catch((err) => console.error(`[${new Date().toISOString()}] Relief notices failed:`, err.message));
 
     // Order matters: messages are posted in this order. Aircraft on frequency goes above the positions.
     const traffic = new Map();

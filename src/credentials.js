@@ -80,4 +80,33 @@ function staffingOptions(cmsPositions, facilityId, online = {}, limit = MAX_OPTI
     .map((entry) => entry.p);
 }
 
-module.exports = { MAX_OPTIONS, alertRolesByCode, heldCodes, optInAction, alertRolesFor, isStaffable, sessionFor, staffingOptions };
+const MINUTE = 60_000;
+const SAME_SIGNOFF_MS = 10 * MINUTE;
+const SIGNOFF_MEMORY_MS = 60 * MINUTE;
+
+function signoffsDue(facilities, memory, now) {
+  let changed = false;
+  for (const [key, at] of Object.entries(memory)) {
+    if (at + SIGNOFF_MEMORY_MS <= now) {
+      delete memory[key];
+      changed = true;
+    }
+  }
+  const due = [];
+  for (const facility of facilities ?? []) {
+    for (const c of facility.controllers) {
+      if (c.closing?.source !== 'info' || !c.closing.at) continue;
+      const at = +c.closing.at;
+      if (at <= now) continue;
+      const key = `${c.cid}:${c.positionId}`;
+      const known = memory[key];
+      if (known === at) continue;
+      memory[key] = at;
+      changed = true;
+      if (known === undefined || Math.abs(at - known) > SAME_SIGNOFF_MS) due.push(c);
+    }
+  }
+  return { due, changed };
+}
+
+module.exports = { MAX_OPTIONS, alertRolesByCode, heldCodes, optInAction, alertRolesFor, isStaffable, sessionFor, staffingOptions, signoffsDue };

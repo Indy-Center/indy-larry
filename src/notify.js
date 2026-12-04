@@ -7,6 +7,7 @@ const {
   MAX_HOURS,
   reliefPanel,
   hoursModal,
+  allHoursModal,
   parseHours,
   parseZulu,
   zuluNow,
@@ -18,6 +19,8 @@ const {
   requestAlert,
   alertStatus,
 } = require('./panels');
+const { alertRolesByCode, heldCodes, optInAction, alertRolesFor, signoffsDue } = require('./credentials');
+const { resolvePosition } = require('./names');
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -81,7 +84,7 @@ function expiredGrants(grants, now) {
  * Iron Mic button. Request alerts can share the panel channel, so they must not match.
  */
 function isPanelMessage(components) {
-  const walk = (c) => /^(relief:role:|request:area:|ironmic:toggle$|helpalert:toggle$)/.test(c.custom_id ?? '') || (c.components ?? []).some(walk);
+  const walk = (c) => /^(relief:role:|relief:optin$|request:area:|ironmic:toggle$|helpalert:toggle$)/.test(c.custom_id ?? '') || (c.components ?? []).some(walk);
   return components.some(walk);
 }
 
@@ -97,13 +100,15 @@ class Notifications {
     this.config = config;
     // grants: "userId:roleId" -> { userId, roleId, duration, expiresAt|null }
     // alerts: messageId -> the request alert's record (see requestAlert), while it can still be claimed or cancelled
-    this.state = { panelChannelId: null, panels: [], grants: {}, alerts: {}, help: {} };
+    this.state = { panelChannelId: null, panels: [], grants: {}, alerts: {}, help: {}, signoffs: {} };
+    this.alertRoles = alertRolesByCode(config.areas);
+    this.roleLabels = new Map(config.areas.flatMap((a) => a.roles.map((r) => [r.roleId, r.label])));
   }
 
   load() {
     try {
-      const { panelChannelId, panels, grants, alerts, help } = JSON.parse(fs.readFileSync(this.config.stateFile, 'utf8'));
-      this.state = { panelChannelId, panels: panels ?? [], grants: grants ?? {}, alerts: alerts ?? {}, help: help ?? {} };
+      const { panelChannelId, panels, grants, alerts, help, signoffs } = JSON.parse(fs.readFileSync(this.config.stateFile, 'utf8'));
+      this.state = { panelChannelId, panels: panels ?? [], grants: grants ?? {}, alerts: alerts ?? {}, help: help ?? {}, signoffs: signoffs ?? {} };
     } catch {
       // First run.
     }
@@ -148,8 +153,12 @@ class Notifications {
     if (ironMicRoleId) list.push(ironMicPanel());
     if (helpRoleId) list.push(helpAlertPanel());
     if (areas.length) list.push(requestPanel(areas));
-    if (positions.length) list.push(reliefPanel(positions));
+    if (positions.length || this.alertRoles.size) list.push(this.reliefPanel());
     return list;
+  }
+
+  reliefPanel() {
+    return reliefPanel(this.config.positions, { optIn: this.alertRoles.size > 0 });
   }
 
   /** Edit the panels in place; if any is missing (or the layout changed shape), repost all of them in order. */
@@ -211,6 +220,9 @@ class Notifications {
 
     if (scope === 'relief' && kind === 'role') return this.pickRelief(interaction, rest[0]);
     if (scope === 'relief' && kind === 'hours') return this.submitHours(interaction, rest[0]);
+    if (scope === 'relief' && kind === 'optin') return this.optIn(interaction);
+    if (scope === 'relief' && kind === 'temp') return interaction.showModal(allHoursModal());
+    if (scope === 'relief' && kind === 'allhours') return this.optInTemporary(interaction);
     if (scope === 'ironmic') return this.toggleIronMic(interaction);
     if (scope === 'helpalert') return this.toggleHelpAlert(interaction);
     if (scope === 'alert' && kind === 'claim') return this.claimAlert(interaction);
@@ -240,14 +252,14 @@ class Notifications {
     const choice = interaction.values[0];
     // Showing the form has to be the first response, so the menu is reset when the form is sent.
     if (choice === 'temp') return interaction.showModal(hoursModal(position));
-    await this.resetPanel(interaction, reliefPanel(this.config.positions));
+    await this.resetPanel(interaction, this.reliefPanel());
     return this.applyRelief(interaction, position, choice);
   }
 
   async submitHours(interaction, roleId) {
     const position = this.position(roleId);
     if (!position) return this.reply(interaction, 'That position is no longer set up.');
-    if (interaction.isFromMessage()) await this.resetPanel(interaction, reliefPanel(this.config.positions));
+    if (interaction.isFromMessage()) await this.resetPanel(interaction, this.reliefPanel());
     const hours = parseHours(interaction.fields.getTextInputValue('hours'));
     if (!hours) return this.reply(interaction, `Enter a whole number of hours from ${MIN_HOURS} to ${MAX_HOURS}.`);
     return this.applyRelief(interaction, position, 'temp', hours);
@@ -282,6 +294,52 @@ class Notifications {
       : `permanently. Pick Opt out on **${position.label}** to stop`;
     const verb = action === 'change' ? 'now get' : 'get';
     return this.reply(interaction, `🔔 You'll ${verb} **${position.label}** notifications ${until}.`);
+  }
+
+  certifications(member) {
+    const roles = member.roles.cache;
+    return { codes: heldCodes(roles.map((role) => role.name), this.alertRoles), roleIds: [...roles.keys()] };
+  }
+
+  async optIn(interaction) {
+    const member = interaction.member;
+    const { codes, roleIds: held } = this.certifications(member);
+    const { action, roleIds } = optInAction(codes, held, this.alertRoles);
+    if (action === 'none') return this.reply(interaction, "I couldn't find a certification role on you. Ask staff if that's wrong.");
+    const names = codes.map((code) => `**${code}**`).join(', ');
+
+    if (action === 'remove') {
+      await member.roles.remove(roleIds, 'Relief notifications: opted out');
+      for (const roleId of roleIds) delete this.state.grants[`${member.id}:${roleId}`];
+      this.save();
+      return this.reply(interaction, `🔕 You'll no longer get ${names} notifications.`);
+    }
+
+    await member.roles.add(roleIds, 'Relief notifications: opted in for certifications');
+    for (const roleId of roleIds) {
+      this.state.grants[`${member.id}:${roleId}`] = { userId: member.id, roleId, duration: 'perm', hours: null, expiresAt: null };
+    }
+    this.save();
+    return this.reply(interaction, `🔔 You'll get ${names} notifications. Press **Opt in** again to stop.`);
+  }
+
+  async optInTemporary(interaction) {
+    const hours = parseHours(interaction.fields.getTextInputValue('hours'));
+    if (!hours) return this.reply(interaction, `Enter a whole number of hours from ${MIN_HOURS} to ${MAX_HOURS}.`);
+    const member = interaction.member;
+    const { codes, roleIds: held } = this.certifications(member);
+    if (!codes.length) return this.reply(interaction, "I couldn't find a certification role on you. Ask staff if that's wrong.");
+
+    const wanted = codes.map((code) => this.alertRoles.get(code));
+    const missing = wanted.filter((roleId) => !held.includes(roleId));
+    if (missing.length) await member.roles.add(missing, `Relief notifications: ${hours}h`);
+    const expiresAt = Date.now() + hours * HOUR;
+    for (const roleId of wanted) {
+      this.state.grants[`${member.id}:${roleId}`] = { userId: member.id, roleId, duration: 'temp', hours, expiresAt };
+    }
+    this.save();
+    const names = codes.map((code) => `**${code}**`).join(', ');
+    return this.reply(interaction, `🔔 You'll get ${names} notifications until <t:${unix(expiresAt)}:t> (<t:${unix(expiresAt)}:R>).`);
   }
 
   async toggleIronMic(interaction) {
@@ -324,6 +382,42 @@ class Notifications {
     if (changed) this.save();
   }
 
+  rolesForPosition({ callsign, positionId }) {
+    const position = resolvePosition(this.config.positionIndex?.() ?? null, callsign, positionId);
+    return alertRolesFor(position?.requiredCredentials, this.alertRoles);
+  }
+
+  async reliefCheck(facilities, now = Date.now()) {
+    if (!this.alertChannel || !this.alertRoles.size) return;
+    const { due, changed } = signoffsDue(facilities, this.state.signoffs, now);
+    for (const c of due) {
+      const requested = Object.values(this.state.alerts).some(
+        (a) => a.type === 'break' && a.fields.position.trim().toUpperCase() === c.callsign.toUpperCase(),
+      );
+      const roleIds = requested ? null : this.rolesForPosition({ callsign: c.callsign, positionId: c.positionId }) ?? this.rolesForPosition({ callsign: c.defaultCallsign });
+      if (!roleIds) continue;
+      const alert = {
+        channelId: this.alertChannel.id,
+        type: 'signoff',
+        area: null,
+        userId: null,
+        fields: { position: c.callsign, controller: this.config.showNames === false ? String(c.cid) : c.name || String(c.cid), stay: zuluNow(+c.closing.at) },
+        roleIds,
+        createdAt: now,
+        expiresAt: +c.closing.at,
+        status: 'open',
+        claimedBy: null,
+      };
+      try {
+        const msg = await this.alertChannel.send(requestAlert(alert));
+        this.state.alerts[msg.id] = alert;
+      } catch (err) {
+        console.error(`[${new Date().toISOString()}] Could not post the relief notice for ${c.callsign}:`, err.message);
+      }
+    }
+    if (changed || due.length) this.save();
+  }
+
   async submitRequest(interaction, type, areaKey) {
     const area = this.area(areaKey);
     if (!area) return this.reply(interaction, 'That area is no longer set up.');
@@ -339,9 +433,7 @@ class Notifications {
       type === 'break'
         ? { position: f.getTextInputValue('position'), stay: f.getTextInputValue('stay') }
         : { position: f.getTextInputValue('position'), reason: f.getTextInputValue('reason') };
-    // A one-role area has no picker in the form and always pings its role.
-    const picked = area.roles.length > 1 ? f.getStringSelectValues('notify') : area.roles.map((r) => r.roleId);
-    const roles = area.roles.filter((r) => picked.includes(r.roleId));
+    const roleIds = this.rolesForPosition({ callsign: fields.position.trim() }) ?? area.roles.map((r) => r.roleId);
 
     const { expireMinutes } = this.config;
     const alert = {
@@ -350,7 +442,7 @@ class Notifications {
       area: area.label,
       userId: interaction.user.id,
       fields,
-      roleIds: roles.map((r) => r.roleId),
+      roleIds,
       createdAt: now,
       expiresAt: stayUntil ?? (expireMinutes ? now + expireMinutes * MINUTE : null),
       status: 'open',
@@ -360,7 +452,7 @@ class Notifications {
     this.state.alerts[msg.id] = alert;
     this.save();
     const where = this.alertChannel.id === interaction.channelId ? '' : ` in <#${this.alertChannel.id}>`;
-    return this.reply(interaction, `✅ Sent. Notified ${roles.map((r) => `**${r.label}**`).join(', ')}${where}.`);
+    return this.reply(interaction, `✅ Sent. Notified ${roleIds.map((id) => `**${this.roleLabels.get(id) ?? 'the alert role'}**`).join(', ')}${where}.`);
   }
 
   /**

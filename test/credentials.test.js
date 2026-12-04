@@ -1,9 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { buildNameIndex, resolvePosition } = require('../src/names');
-const { MAX_OPTIONS, alertRolesByCode, heldCodes, optInAction, alertRolesFor, isStaffable, sessionFor, staffingOptions } = require('../src/credentials');
+const { MAX_OPTIONS, alertRolesByCode, heldCodes, optInAction, alertRolesFor, isStaffable, sessionFor, staffingOptions, signoffsDue } = require('../src/credentials');
 
-// Shaped like notify.js parseAreas({ CAB_ROLES: 'S-GC:1,A-GC:2,S-LC:3,A-LC:4', TRACON_ROLES: 'T-RC:5', ENROUTE_ROLES: 'E-RC:6' })
 const role = (label, roleId) => ({ label, roleId });
 const areas = [
   { key: 'cab', label: 'CAB', roles: [role('S-GC', '1'), role('A-GC', '2'), role('S-LC', '3'), role('A-LC', '4')] },
@@ -12,7 +11,6 @@ const areas = [
 ];
 const alertRoles = alertRolesByCode(areas);
 
-// Shaped like cms.flyindycenter.com/api/public/v1/positions
 const ZID = { id: 'ZID', name: 'Indianapolis ARTCC', parent: null };
 const IND = { id: 'IND', name: 'Indianapolis ATCT/TRACON', parent: ZID };
 const AID = { id: 'AID', name: 'Anderson Muni ATCT', parent: { id: 'IND', name: 'Indianapolis ATCT/TRACON' } };
@@ -37,7 +35,6 @@ test('alertRolesByCode maps each label to its role across the areas', () => {
 });
 
 test('heldCodes reads the certification roles a member has, by exact name', () => {
-  // training-tools puts a T-RC holder in every lower group, so they carry all five roles.
   assert.deepEqual(heldCodes(['Member', 'T-RC', 'A-LC', 'S-LC', 'A-GC', 'S-GC'], alertRoles), ['S-GC', 'A-GC', 'S-LC', 'A-LC', 'T-RC']);
   assert.deepEqual(heldCodes(['S-GC', 'S-LC'], alertRoles), ['S-GC', 'S-LC']);
   assert.deepEqual(heldCodes(['s-gc '], alertRoles), ['S-GC']);
@@ -97,11 +94,8 @@ test('sessionFor finds the controller with that CID', () => {
 });
 
 test('staffingOptions lists own facility, then above, then below', () => {
-  // From IND: its own positions, then ZID above, then AID below. CVG is a sibling, so it is left out.
   assert.deepEqual(callsigns(staffingOptions(cms, 'IND')), ['IND_E_APP', 'IND_GND', 'IND_83_CTR', 'AID_GND', 'AID_TWR']);
-  // From AID: its own, then IND, then ZID.
   assert.deepEqual(callsigns(staffingOptions(cms, 'AID')), ['AID_GND', 'AID_TWR', 'IND_E_APP', 'IND_GND', 'IND_83_CTR']);
-  // From ZID: its own, then everything below, nearest first.
   assert.deepEqual(callsigns(staffingOptions(cms, 'ZID')), ['IND_83_CTR', 'CVG_C_TWR', 'IND_E_APP', 'IND_GND', 'AID_GND', 'AID_TWR']);
 });
 
@@ -114,4 +108,34 @@ test('staffingOptions stops at the Discord limit and handles an unknown facility
   assert.deepEqual(callsigns(staffingOptions(cms, 'AID', {}, 2)), ['AID_GND', 'AID_TWR']);
   assert.deepEqual(staffingOptions(cms, 'NOPE'), []);
   assert.deepEqual(staffingOptions([], 'IND'), []);
+});
+
+const MIN = 60_000;
+const NOW = Date.UTC(2026, 11, 4, 22, 0);
+const closingAt = (cid, positionId, minutes, source = 'info') => ({ cid, positionId, callsign: positionId, closing: { at: new Date(NOW + minutes * MIN), source } });
+
+test('signoffsDue announces an "Online until" sign-off once', () => {
+  const memory = {};
+  const facilities = [{ controllers: [closingAt('1', 'p1', 15), { cid: '2', positionId: 'p2', closing: null }] }];
+  assert.deepEqual(signoffsDue(facilities, memory, NOW).due.map((c) => c.cid), ['1']);
+  assert.deepEqual(memory, { '1:p1': NOW + 15 * MIN });
+  assert.deepEqual(signoffsDue(facilities, memory, NOW + MIN), { due: [], changed: false });
+});
+
+test('signoffsDue leaves out closings from a booking, with no time, or already past', () => {
+  const facilities = [{ controllers: [closingAt('1', 'p1', 10, 'booking'), closingAt('2', 'p2', -5), { cid: '3', positionId: 'p3', closing: { at: null, source: 'info' } }] }];
+  assert.deepEqual(signoffsDue(facilities, {}, NOW), { due: [], changed: false });
+});
+
+test('signoffsDue follows a time that drifts, and announces a new time', () => {
+  const memory = {};
+  signoffsDue([{ controllers: [closingAt('1', 'p1', 15)] }], memory, NOW);
+  assert.deepEqual(signoffsDue([{ controllers: [closingAt('1', 'p1', 15.5)] }], memory, NOW).due, []);
+  assert.equal(signoffsDue([{ controllers: [closingAt('1', 'p1', 45)] }], memory, NOW).due.length, 1);
+});
+
+test('signoffsDue forgets a sign-off an hour after its time', () => {
+  const memory = { '1:p1': NOW - 61 * MIN, '2:p2': NOW - 10 * MIN };
+  assert.equal(signoffsDue([], memory, NOW).changed, true);
+  assert.deepEqual(Object.keys(memory), ['2:p2']);
 });

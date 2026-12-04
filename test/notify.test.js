@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { parseRoles, parseAreas, reliefAction, expiredGrants, isPanelMessage } = require('../src/notify');
-const { reliefPanel, hoursModal, parseHours, parseZulu, zuluNow,requestPanel, ironMicPanel, requestModal, requestAlert, alertStatus } = require('../src/panels');
+const { reliefPanel, hoursModal, allHoursModal, parseHours, parseZulu, zuluNow,requestPanel, ironMicPanel, requestModal, requestAlert, alertStatus } = require('../src/panels');
 
 const positions = parseRoles('S Ground:1, A Ground:2, S Local:3, A Local:4, T Radar:5, E Radar:6');
 const areas = parseAreas({ CAB_ROLES: 'S-GC:1,A-GC:2,S-LC:3,A-LC:4', TRACON_ROLES: 'T-RC:5', ENROUTE_ROLES: 'E-RC:6' });
@@ -69,14 +69,23 @@ test('panels and modals pass discord.js validation', () => {
   assert.deepEqual(requestRows.map((r) => r.components[0].custom_id), ['request:area:cab', 'request:area:tracon', 'request:area:enroute']);
 });
 
-test('request forms ask who to notify only when the area has a choice', () => {
-  const picker = (modal) => modal.toJSON().components.find((c) => c.component?.custom_id === 'notify')?.component;
-  const cabBreak = picker(requestModal('break', cab));
-  assert.deepEqual(cabBreak.options.map((o) => o.label), ['S-GC', 'A-GC', 'S-LC', 'A-LC']);
-  assert.deepEqual([cabBreak.min_values, cabBreak.max_values], [1, 4]);
-  assert.ok(picker(requestModal('staffing', cab)));
-  assert.equal(picker(requestModal('break', tracon)), undefined);
-  assert.equal(picker(requestModal('staffing', tracon)), undefined);
+test('request forms ask for the position only: it decides who is notified', () => {
+  const ids = (modal) => modal.toJSON().components.map((c) => c.component?.custom_id);
+  assert.deepEqual(ids(requestModal('break', cab)), ['position', 'stay']);
+  assert.deepEqual(ids(requestModal('staffing', cab)), ['position', 'reason']);
+  assert.deepEqual(ids(requestModal('break', tracon)), ['position', 'stay']);
+});
+
+test('the relief panel offers Opt in and Temporary when there are alert roles', () => {
+  const rows = reliefPanel(positions, { optIn: true }).toJSON().components.filter((c) => c.type === 1);
+  assert.deepEqual(rows[0].components.map((c) => c.custom_id), ['relief:optin', 'relief:temp']);
+  assert.deepEqual(rows.slice(1).map((r) => r.components[0].placeholder), positions.map((p) => p.label));
+  const alone = reliefPanel([], { optIn: true }).toJSON();
+  assert.equal(alone.components.filter((c) => c.type === 1).length, 1);
+  assert.ok(isPanelMessage([alone]));
+  const hours = allHoursModal().toJSON();
+  assert.equal(hours.custom_id, 'relief:allhours');
+  assert.equal(hours.components[0].component.custom_id, 'hours');
 });
 
 test('Zulu times: HHMM only, next occurrence, shown in the break form', () => {
@@ -140,6 +149,14 @@ test('cancelled and expired alerts are grey with no buttons', () => {
     assert.deepEqual(alert.components, []);
     assert.equal(alert.content, '<@&1> <@&2>');
   }
+});
+
+test("a sign-off alert is Larry's own: no requester, and Claim only", () => {
+  const alert = requestAlert(record({ type: 'signoff', area: null, userId: null, fields: { position: 'IND_E_APP', controller: 'Jane Doe', stay: '0200' } }));
+  const embed = alert.embeds[0].toJSON();
+  assert.equal(embed.title, 'Relief wanted · IND_E_APP');
+  assert.deepEqual(embed.fields.map((f) => f.value), ['Jane Doe', 'IND_E_APP', '0200Z']);
+  assert.deepEqual(buttons(alert), [['alert:claim', 'Claim']]);
 });
 
 test('alertStatus expires only open alerts past their time', () => {
