@@ -25,8 +25,10 @@ function controllerLine(c, { showNames }) {
   const who = showNames && c.name && c.name !== c.cid ? `${c.name} (${c.rating})` : `${c.cid} (${c.rating})`;
   let line = `${pilotPosition(c)}\n└ ${who} · on since <t:${unix(c.activeSince ?? c.loginTime)}:t>`;
   if (!c.isActive) line += ' · *inactive*';
-  const until = c.announcedEnd ?? c.closing?.at;
-  if (until) line += `\n└ ${c.closing ? '🟡 ' : ''}Online until <t:${unix(until)}:t> (<t:${unix(until)}:R>)`;
+  // A booked position shows when its run of bookings ends, ahead of the controller's own remarks.
+  const until = c.bookedUntil ?? c.announcedEnd ?? c.closing?.at;
+  const verb = c.bookedUntil ? 'Booked until' : 'Online until';
+  if (until) line += `\n└ ${c.closing && !c.bookedUntil ? '🟡 ' : ''}${verb} <t:${unix(until)}:t> (<t:${unix(until)}:R>)`;
   else if (c.closing) line += '\n└ 🟡 closing soon';
   // A center's "also covering" would repeat the Top-down line, so only the other positions show it.
   if (c.extraPositions.length && c.facilityType !== 'Center') {

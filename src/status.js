@@ -32,6 +32,7 @@ class StatusBoard {
       for (const c of f.controllers) {
         c.closing = this.controllerClosing(c, f.key, bookings, now);
         c.announcedEnd = parseClosing(c.info, now)?.at ?? null; // shown even before the closing window
+        c.bookedUntil = positionBookedUntil(bookings, c.defaultCallsign ?? c.callsign, now); // wins over announcedEnd
       }
       const closing = f.controllers.every((c) => c.closing);
       const times = f.controllers.map((c) => c.closing?.at).filter(Boolean);
@@ -150,6 +151,28 @@ function currentBookingEnd(bookings, key, cid, now) {
   );
   if (!mine.length) return null;
   return new Date(Math.max(...mine.map((b) => b.end)));
+}
+
+// Bookings this close together count as one continuous block (people often leave a minute between them).
+const BOOKING_GAP_MS = 5 * MINUTE;
+
+/**
+ * If this position (booking callsign) is booked right now, the end of its continuous run of
+ * bookings, whoever holds them: 2300–0300Z, 0300–0430Z, 0430–2159Z -> 2159Z. Else null.
+ */
+function positionBookedUntil(bookings, callsign, now) {
+  const mine = bookings.filter((b) => b.callsign === callsign).sort((a, b) => a.start - b.start);
+  let end = null;
+  for (const b of mine) {
+    if (b.end <= now) continue;
+    if (end === null) {
+      if (b.start > now) break;
+      end = b.end;
+    } else if (b.start - end <= BOOKING_GAP_MS) {
+      if (b.end > end) end = b.end;
+    } else break;
+  }
+  return end;
 }
 
 // Phrases that mean the controller is leaving. Deliberately strict: controller info

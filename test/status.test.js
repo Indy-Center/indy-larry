@@ -214,6 +214,39 @@ test('the end time shows on its own line before the closing window', () => {
   assert.doesNotMatch(twr, /Online until/);
 });
 
+test('a booked position shows Booked until the end of its continuous bookings, over the remarks', () => {
+  const { statusEmbed } = require('../src/embeds');
+  const b = (cid, start, end) => ({
+    key: 'ZID:IND', facilityName: 'IND ATCT/TRACON', positionType: 'Tracon', callsign: 'IND_E_APP', cid, type: 'booking',
+    start: new Date(start), end: new Date(end),
+  });
+  // The live IND_E_APP chain on 2026-12-03, a 1-minute gap included, then a break.
+  const bookings = [
+    b('1354450', '2026-12-03T23:00Z', '2026-12-04T03:00Z'),
+    b('1151389', '2026-12-04T03:00Z', '2026-12-04T04:30Z'),
+    b('1814243', '2026-12-04T04:30Z', '2026-12-04T16:54Z'),
+    b('1814243', '2026-12-04T16:55Z', '2026-12-04T21:59Z'),
+    b('1814243', '2026-12-05T04:56Z', '2026-12-05T16:56Z'),
+  ];
+  const feed = { controllers: [controller('1354450', 'IND_E_APP', 'ApproachDeparture', { info: 'Online until 9pm ET (0200z)' })] };
+  const line = (now) => {
+    const [entry] = new StatusBoard().update(groupByFacility(feed), bookings, new Date(now));
+    return statusEmbed(entry, { showNames: false }).data.description;
+  };
+
+  const end = Date.parse('2026-12-04T21:59:00Z') / 1000;
+  assert.match(line('2026-12-03T23:30:00Z'), new RegExp(`\\n└ Booked until <t:${end}:t> \\(<t:${end}:R>\\)`));
+  assert.doesNotMatch(line('2026-12-03T23:30:00Z'), /Online until/);
+
+  // Leaving within the closing window per the remarks, but the position stays booked: no 🟡.
+  assert.match(line('2026-12-04T01:50:00Z'), /\n└ Booked until/);
+  assert.doesNotMatch(line('2026-12-04T01:50:00Z'), /🟡/);
+
+  // Before the booking starts, the remarks still show.
+  assert.match(line('2026-12-03T22:40:00Z'), /Online until/);
+  assert.doesNotMatch(line('2026-12-03T22:40:00Z'), /Booked until/);
+});
+
 test('a staffed facility lists upcoming bookings, but not its controllers\' own', () => {
   const { statusEmbed } = require('../src/embeds');
   const now = new Date('2026-09-27T20:00:00Z');
