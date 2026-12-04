@@ -5,6 +5,7 @@
 // It groups time by callsign prefix and suffix, ignoring the middle part, so LEX_APP and LEX_N_APP are both
 // "LEX APP" and two approach controllers on at once count once. Only active controllers count.
 
+const { timedFetch } = require('./http');
 const STATS_URL = 'https://api.vnas-stats.com/v1/callsigns/top';
 const MINUTE = 60_000;
 
@@ -118,7 +119,7 @@ function statsUrl(start, end) {
 }
 
 async function fetchStats(start, end) {
-  const res = await fetch(statsUrl(start, end), { headers: { 'User-Agent': 'indy-larry (Indy Center Discord bot)' } });
+  const res = await timedFetch(statsUrl(start, end), { headers: { 'User-Agent': 'indy-larry (Indy Center Discord bot)' } });
   if (!res.ok) throw new Error(`vNAS Stats request failed: HTTP ${res.status}`);
   return res.json();
 }

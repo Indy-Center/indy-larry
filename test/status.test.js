@@ -247,6 +247,27 @@ test('a booked position shows Booked until the end of its continuous bookings, o
   assert.doesNotMatch(line('2026-12-03T22:40:00Z'), /Booked until/);
 });
 
+test('after the booking ends, the remarks show again, or nothing without any', () => {
+  const { statusEmbed } = require('../src/embeds');
+  const bookings = [{
+    key: 'ZID:IND', facilityName: 'IND ATCT/TRACON', positionType: 'Tracon', callsign: 'IND_DEL', cid: '1', type: 'booking',
+    start: new Date('2026-12-03T23:00Z'), end: new Date('2026-12-04T01:00Z'),
+  }];
+  const line = (info) => {
+    const feed = { controllers: [controller('1', 'IND_DEL', 'Delivery', { info })] };
+    const [entry] = new StatusBoard().update(groupByFacility(feed), bookings, new Date('2026-12-04T01:21:00Z'));
+    return { entry, text: statusEmbed(entry, { showNames: false }).data.description };
+  };
+
+  const remark = Date.parse('2026-12-04T02:00:00Z') / 1000;
+  assert.match(line('Online until 9pm ET (0200z)').text, new RegExp(`\\n└ Online until <t:${remark}:t>`));
+  assert.doesNotMatch(line('Online until 9pm ET (0200z)').text, /Booked until/);
+
+  const bare = line('');
+  assert.doesNotMatch(bare.text, /until|closing/);
+  assert.equal(bare.entry.status, 'online');
+});
+
 test('a staffed facility lists upcoming bookings, but not its controllers\' own', () => {
   const { statusEmbed } = require('../src/embeds');
   const now = new Date('2026-09-27T20:00:00Z');

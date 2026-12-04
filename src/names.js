@@ -4,10 +4,11 @@
 // offline. Callsigns stay the identity everywhere else; these are only labels, and anything the CMS doesn't
 // know keeps its callsign.
 
+const { timedFetch } = require('./http');
 const CMS_POSITIONS_URL = 'https://cms.flyindycenter.com/api/public/v1/positions';
 
 async function fetchCmsPositions(url = CMS_POSITIONS_URL) {
-  const res = await fetch(url, { headers: { 'User-Agent': 'vnas-discord-bot' } });
+  const res = await timedFetch(url, { headers: { 'User-Agent': 'vnas-discord-bot' } });
   if (!res.ok) throw new Error(`CMS positions request failed: HTTP ${res.status}`);
   return res.json();
 }

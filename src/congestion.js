@@ -5,6 +5,7 @@
 // Aircraft come from the VATSIM v3 data feed (every connected pilot, tuned to anyone or not). Boundaries come
 // from the VAT-Spy Data Project (ARTCCs, e.g. KZID) and the SimAware TRACON Project (IND, SDF, CVG, ...).
 
+const { timedFetch } = require('./http');
 const PILOTS_URL = 'https://data.vatsim.net/v3/vatsim-data.json';
 const ARTCC_BOUNDARIES_URL = 'https://raw.githubusercontent.com/vatsimnetwork/vatspy-data-project/master/Boundaries.geojson';
 const traconBoundaryUrl = (id) =>
@@ -17,7 +18,7 @@ const ALERT_MODES = ['off', 'uncovered', 'overloaded', 'both'];
 const UA = { headers: { 'User-Agent': 'vnas-discord-bot' } };
 
 async function fetchPilots(url = PILOTS_URL) {
-  const res = await fetch(url, UA);
+  const res = await timedFetch(url, UA);
   if (!res.ok) throw new Error(`VATSIM data request failed: HTTP ${res.status}`);
   return (await res.json()).pilots ?? [];
 }
@@ -30,7 +31,7 @@ async function fetchPilots(url = PILOTS_URL) {
 async function fetchAreas(artccIds, traconIds) {
   const areas = [];
 
-  const res = await fetch(ARTCC_BOUNDARIES_URL, UA);
+  const res = await timedFetch(ARTCC_BOUNDARIES_URL, UA);
   if (!res.ok) throw new Error(`ARTCC boundaries request failed: HTTP ${res.status}`);
   const { features = [] } = await res.json();
   for (const artccId of artccIds) {
@@ -40,7 +41,7 @@ async function fetchAreas(artccIds, traconIds) {
   }
 
   for (const id of traconIds) {
-    const r = await fetch(traconBoundaryUrl(id), UA);
+    const r = await timedFetch(traconBoundaryUrl(id), UA);
     if (r.status === 404) continue;
     if (!r.ok) throw new Error(`TRACON boundary request for ${id} failed: HTTP ${r.status}`);
     const data = await r.json();

@@ -21,7 +21,7 @@ Controllers add this line to their controller info, with your local time and the
 
     Online until 8pm ET (2400z)
 
-The bot marks the position as closing 15 minutes before that time. If both times are given, the zulu one is used. A line without a readable time, such as `Closing at ???`, is ignored. A booked position is also marked closing 15 minutes before its booking ends, even without this line.
+The bot marks the position as closing 15 minutes before that time. If both times are given, the zulu one is used. A line without a readable time, such as `Closing at ???`, is ignored. A booked position is also marked closing 15 minutes before its booking ends, even without this line. Once the booking has ended, the line goes back to this "Online until" time, or is left off if there isn't one.
 
 While the position is booked right now, the embed shows **Booked until** instead of the "Online until" time. That's the end of the position's continuous bookings, whoever holds them: bookings at most 5 minutes apart count as one run (2300–0300Z, 0300–0430Z and 0430–2159Z show as booked until 2159Z). The 🟡 is left off that line, since the position stays covered by the booking.
 
@@ -137,7 +137,7 @@ The bot needs **View Channel**, **Send Messages** and **Embed Links** in each ch
 Larry reports on himself in `ERROR_CHANNEL_ID` (`#larry-errors`). Both halves post there, as Larry: the bot on the VPS (`src/errorReport.js`) and the send Worker (`worker/src/errors.ts`). Leave it unset and nothing is sent.
 
 - **Up and down**, like a status monitor. The bot posts `🔴 Larry bot is down: stopped for a deploy or restart` when it's stopped, `🔴 Larry bot is down: crashed` with the error when it crashes, and `🟢 Larry bot is back up after 2 min` once it has logged in again. When Larry is killed without warning (out of memory, the VPS losing power) there's no 🔴. The next 🟢 says so, and times the outage from a heartbeat the bot writes to `uptime.json` every minute.
-- **Bot errors**: every `console.error`, plus uncaught exceptions and unhandled rejections. Those two still stop the bot, as Node would, and Docker restarts it. Errors from one burst go out as one message, tagged `Larry bot` and the commit.
+- **Bot errors**: every `console.error`, plus uncaught exceptions and unhandled rejections. Those two still stop the bot, as Node would, and Docker restarts it. Errors from one burst go out as one message, tagged `Larry bot` and the commit. Timeouts are reported too: each request the status loop makes (the vNAS feed, bookings, CMS names, frequencies, congestion data, vNAS Stats) gives up after 15 seconds and posts `Request timed out after 15s: <url>`, so one stuck request can't freeze the status board.
 - **Worker errors**: whatever an RPC method throws, including a caller's refused request; a `syncRoles()` call in which every CID's lookup failed; a failed role sync cron run, role-sync batch or bot events request; a queued message dropped because Discord refused it; and a queued message on its last try before it goes to `larry-messages-dlq`. Each call's errors go out as one message after the call returns, so callers never wait on a report.
 - **Noise limits**: the same error (numbers and timestamps ignored) is posted once per 15 minutes on the bot and 10 on the Worker; repeats are counted on its next report. A crash that happens on every start is posted once, not on every restart. The bot posts at most 30 error messages an hour; past that, reports are counted and the count goes out once there's room. Reports never ping anyone, even if the error's text contains `@everyone`.
 - **Never in the way**: a report goes straight to Discord's REST API, so it works before login and while the gateway is down. It waits out rate limits and retries outages. If Discord still won't take it (wrong channel ID, missing permissions), the reason goes to the container log or the Worker's logs, and the report is dropped. Reporting never throws into the code it watches.
@@ -253,6 +253,7 @@ Apps serve **groups**, and larry turns each into a Discord role, plus a private 
 - `src/bot.js`: logs in, polls every `POLL_SECONDS`, and posts, edits and deletes embeds.
 - `src/botEvents.js`: tells larry's Worker when someone joins the server (the join sync).
 - `src/ironmic.js`: Iron Mic positions, vNAS Stats totals and the leaderboard embed. `src/ironmicCommand.js`: the `/ironmic` command.
+- `src/http.js`: the 15-second time limit on the status loop's requests, and the timeout report.
 - `src/feed.js`: fetches the [vNAS controller feed](https://docs.virtualnas.net/data-admin/controller-feed/), the vNAS ARTCC data (facility and position list) and [VATSIM ATC bookings](https://atc-bookings.vatsim.net/), groups controllers by facility and tracks activation times.
 - `src/status.js`: decides each facility's status and parses "Online until" from controller info.
 - `src/embeds.js`: the embed layout.

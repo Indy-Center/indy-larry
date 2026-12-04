@@ -105,8 +105,9 @@ class StatusBoard {
     const announced = parseClosing(c.info, now);
     if (announced && (!announced.at || announced.at - now <= this.closingMs)) return { ...announced, source: 'info' };
 
+    // Once the booking has ended, it says nothing more: the remarks (if any) take over, or no line at all.
     const end = currentBookingEnd(bookings, key, c.cid, now);
-    if (end && end - now <= this.closingMs) return { at: end, source: 'booking' };
+    if (end && end > now && end - now <= this.closingMs) return { at: end, source: 'booking' };
     return null;
   }
 

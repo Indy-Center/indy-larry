@@ -1,6 +1,7 @@
 // Fetches the vNAS controller feed and groups controllers by facility.
 // Pure data logic only — no Discord code here, so it can be tested offline.
 
+const { timedFetch } = require('./http');
 const FEED_URL = 'https://live.env.vnas.vatsim.net/data-feed/controllers.json';
 
 // Display order for facility types: center first, then TRACONs, then towers.
@@ -19,7 +20,7 @@ const RATING_SHORT = {
 };
 
 async function fetchFeed(url = FEED_URL) {
-  const res = await fetch(url, { headers: { 'User-Agent': 'vnas-discord-bot' } });
+  const res = await timedFetch(url, { headers: { 'User-Agent': 'vnas-discord-bot' } });
   if (!res.ok) throw new Error(`Feed request failed: HTTP ${res.status}`);
   return res.json();
 }
@@ -155,7 +156,7 @@ async function fetchFacilityIndex(artccIds) {
   const positions = new Map();
   const facilities = new Map();
   for (const artccId of artccIds) {
-    const res = await fetch(ARTCC_DATA_URL + artccId, { headers: { 'User-Agent': 'vnas-discord-bot' } });
+    const res = await timedFetch(ARTCC_DATA_URL + artccId, { headers: { 'User-Agent': 'vnas-discord-bot' } });
     if (!res.ok) throw new Error(`ARTCC data request for ${artccId} failed: HTTP ${res.status}`);
     const data = await res.json();
 
@@ -190,7 +191,7 @@ async function fetchFacilityIndex(artccIds) {
 
 /** Returns bookings for positions in the facility index, with parsed UTC dates. */
 async function fetchBookings({ positions: index }) {
-  const res = await fetch(BOOKINGS_URL, { headers: { 'User-Agent': 'vnas-discord-bot' } });
+  const res = await timedFetch(BOOKINGS_URL, { headers: { 'User-Agent': 'vnas-discord-bot' } });
   if (!res.ok) throw new Error(`Bookings request failed: HTTP ${res.status}`);
   const parseUtc = (s) => new Date(s.replace(' ', 'T') + 'Z');
 
