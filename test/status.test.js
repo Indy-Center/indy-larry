@@ -259,6 +259,7 @@ test('a staffed facility lists upcoming bookings, but not its controllers\' own'
     booking('9', 'IND_E_TWR', 2, 3), // someone coming next
     booking('8', 'IND_GND', 4, 5), // past the 3-hour window
     booking('7', 'IND_DEL', -3, -2), // already over
+    booking('6', 'IND_N_APP', 1, 2), // next on a position that's staffed now
   ];
   const feed = { controllers: [controller('1', 'IND_N_APP', 'ApproachDeparture')] };
   const [entry] = new StatusBoard().update(groupByFacility(feed), bookings, now);
