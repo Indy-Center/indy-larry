@@ -1,0 +1,117 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { buildNameIndex, resolvePosition } = require('../src/names');
+const { MAX_OPTIONS, alertRolesByCode, heldCodes, optInAction, alertRolesFor, isStaffable, sessionFor, staffingOptions } = require('../src/credentials');
+
+// Shaped like notify.js parseAreas({ CAB_ROLES: 'S-GC:1,A-GC:2,S-LC:3,A-LC:4', TRACON_ROLES: 'T-RC:5', ENROUTE_ROLES: 'E-RC:6' })
+const role = (label, roleId) => ({ label, roleId });
+const areas = [
+  { key: 'cab', label: 'CAB', roles: [role('S-GC', '1'), role('A-GC', '2'), role('S-LC', '3'), role('A-LC', '4')] },
+  { key: 'tracon', label: 'TRACON', roles: [role('T-RC', '5')] },
+  { key: 'enroute', label: 'ENROUTE', roles: [role('E-RC', '6')] },
+];
+const alertRoles = alertRolesByCode(areas);
+
+// Shaped like cms.flyindycenter.com/api/public/v1/positions
+const ZID = { id: 'ZID', name: 'Indianapolis ARTCC', parent: null };
+const IND = { id: 'IND', name: 'Indianapolis ATCT/TRACON', parent: ZID };
+const AID = { id: 'AID', name: 'Anderson Muni ATCT', parent: { id: 'IND', name: 'Indianapolis ATCT/TRACON' } };
+const CVG = { id: 'CVG', name: 'Cincinnati ATCT/TRACON', parent: ZID };
+const req = (...codes) => codes.map((code) => ({ anyOf: [code] }));
+const cms = [
+  { id: 'p1', callsign: 'AID_GND', facility: AID, starred: true, requiredCredentials: req('S-GC'), retired: false },
+  { id: 'p2', callsign: 'AID_TWR', facility: AID, starred: false, requiredCredentials: req('S-LC'), retired: false },
+  { id: 'p3', callsign: 'IND_GND', facility: IND, starred: false, requiredCredentials: req('A-GC'), retired: false },
+  { id: 'p4', callsign: 'IND_E_APP', facility: IND, starred: true, requiredCredentials: req('T-RC'), retired: false },
+  { id: 'p5', callsign: 'IND_EM_APP', facility: IND, starred: false, requiredCredentials: [], retired: false },
+  { id: 'p6', callsign: 'IND_83_CTR', facility: ZID, starred: true, requiredCredentials: req('E-RC', 'T2-CTR'), retired: false },
+  { id: 'p7', callsign: 'ZID_TMU', facility: ZID, starred: false, requiredCredentials: [], retired: false },
+  { id: 'p8', callsign: 'CVG_C_TWR', facility: CVG, starred: true, requiredCredentials: req('A-LC'), retired: false },
+  { id: 'p9', callsign: 'IND_W_TWR', facility: IND, starred: true, requiredCredentials: req('A-LC'), retired: true },
+];
+const callsigns = (positions) => positions.map((p) => p.callsign);
+
+test('alertRolesByCode maps each label to its role across the areas', () => {
+  assert.deepEqual([...alertRoles], [['S-GC', '1'], ['A-GC', '2'], ['S-LC', '3'], ['A-LC', '4'], ['T-RC', '5'], ['E-RC', '6']]);
+  assert.equal(alertRolesByCode([]).size, 0);
+});
+
+test('heldCodes reads the certification roles a member has, by exact name', () => {
+  // training-tools puts a T-RC holder in every lower group, so they carry all five roles.
+  assert.deepEqual(heldCodes(['Member', 'T-RC', 'A-LC', 'S-LC', 'A-GC', 'S-GC'], alertRoles), ['S-GC', 'A-GC', 'S-LC', 'A-LC', 'T-RC']);
+  assert.deepEqual(heldCodes(['S-GC', 'S-LC'], alertRoles), ['S-GC', 'S-LC']);
+  assert.deepEqual(heldCodes(['s-gc '], alertRoles), ['S-GC']);
+});
+
+test('heldCodes ignores roles that only look like a code, and codes with no alert role', () => {
+  assert.deepEqual(heldCodes(['🔔 S-GC', 'S-GC Mentor', 'T2-CTR', 'Member'], alertRoles), []);
+});
+
+test('optInAction adds the alert roles a member is missing', () => {
+  assert.deepEqual(optInAction(['S-GC', 'A-GC'], ['99'], alertRoles), { action: 'add', roleIds: ['1', '2'] });
+  assert.deepEqual(optInAction(['S-GC', 'A-GC'], ['1', '99'], alertRoles), { action: 'add', roleIds: ['2'] });
+});
+
+test('optInAction opts out a member who already has all of theirs', () => {
+  assert.deepEqual(optInAction(['S-GC', 'A-GC'], ['1', '2', '99'], alertRoles), { action: 'remove', roleIds: ['1', '2'] });
+});
+
+test('optInAction does nothing for a member with no certification role', () => {
+  assert.deepEqual(optInAction([], ['1'], alertRoles), { action: 'none', roleIds: [] });
+});
+
+test('alertRolesFor pings the alert role of the required credential', () => {
+  assert.deepEqual(alertRolesFor(req('S-GC'), alertRoles), ['1']);
+  assert.deepEqual(alertRolesFor([{ anyOf: ['S-LC', 'A-LC'] }], alertRoles), ['3', '4']);
+});
+
+test('alertRolesFor: a center position pings E-RC only, since T2-CTR has no alert role', () => {
+  assert.deepEqual(alertRolesFor(req('E-RC', 'T2-CTR'), alertRoles), ['6']);
+});
+
+test('alertRolesFor returns null when there is nothing to ping', () => {
+  assert.equal(alertRolesFor([], alertRoles), null);
+  assert.equal(alertRolesFor(undefined, alertRoles), null);
+  assert.equal(alertRolesFor(req('T2-CTR'), alertRoles), null);
+});
+
+test('alertRolesFor works from a relief callsign through resolvePosition', () => {
+  const index = buildNameIndex(cms);
+  assert.deepEqual(alertRolesFor(resolvePosition(index, 'IND_E1_APP')?.requiredCredentials, alertRoles), ['5']);
+  assert.equal(alertRolesFor(resolvePosition(index, 'XYZ_TWR')?.requiredCredentials, alertRoles), null);
+});
+
+test('isStaffable leaves out guard, TMU and retired positions', () => {
+  assert.deepEqual(callsigns(cms.filter((p) => !isStaffable(p))), ['IND_EM_APP', 'ZID_TMU', 'IND_W_TWR']);
+});
+
+test('sessionFor finds the controller with that CID', () => {
+  const facilities = [
+    { controllers: [{ cid: '111', callsign: 'IND_GND', positionId: 'p3' }] },
+    { controllers: [{ cid: '222', callsign: 'AID_TWR', positionId: 'p2' }] },
+  ];
+  assert.equal(sessionFor('222', facilities).callsign, 'AID_TWR');
+  assert.equal(sessionFor(111, facilities).positionId, 'p3');
+  assert.equal(sessionFor('333', facilities), null);
+  assert.equal(sessionFor(null, facilities), null);
+});
+
+test('staffingOptions lists own facility, then above, then below', () => {
+  // From IND: its own positions, then ZID above, then AID below. CVG is a sibling, so it is left out.
+  assert.deepEqual(callsigns(staffingOptions(cms, 'IND')), ['IND_E_APP', 'IND_GND', 'IND_83_CTR', 'AID_GND', 'AID_TWR']);
+  // From AID: its own, then IND, then ZID.
+  assert.deepEqual(callsigns(staffingOptions(cms, 'AID')), ['AID_GND', 'AID_TWR', 'IND_E_APP', 'IND_GND', 'IND_83_CTR']);
+  // From ZID: its own, then everything below, nearest first.
+  assert.deepEqual(callsigns(staffingOptions(cms, 'ZID')), ['IND_83_CTR', 'CVG_C_TWR', 'IND_E_APP', 'IND_GND', 'AID_GND', 'AID_TWR']);
+});
+
+test('staffingOptions leaves out positions someone is on', () => {
+  assert.deepEqual(callsigns(staffingOptions(cms, 'AID', { positionIds: ['p1'], callsigns: ['ind_gnd'] })), ['AID_TWR', 'IND_E_APP', 'IND_83_CTR']);
+});
+
+test('staffingOptions stops at the Discord limit and handles an unknown facility', () => {
+  assert.equal(MAX_OPTIONS, 25);
+  assert.deepEqual(callsigns(staffingOptions(cms, 'AID', {}, 2)), ['AID_GND', 'AID_TWR']);
+  assert.deepEqual(staffingOptions(cms, 'NOPE'), []);
+  assert.deepEqual(staffingOptions([], 'IND'), []);
+});

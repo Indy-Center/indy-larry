@@ -1,0 +1,83 @@
+function alertRolesByCode(areas) {
+  const byCode = new Map();
+  for (const area of areas ?? []) {
+    for (const role of area.roles) byCode.set(role.label.toUpperCase(), role.roleId);
+  }
+  return byCode;
+}
+
+function heldCodes(roleNames, alertRoles) {
+  const names = new Set([...roleNames].map((name) => name.trim().toUpperCase()));
+  return [...alertRoles.keys()].filter((code) => names.has(code));
+}
+
+function optInAction(codes, roleIds, alertRoles) {
+  const has = new Set(roleIds);
+  const wanted = codes.map((code) => alertRoles.get(code));
+  if (!wanted.length) return { action: 'none', roleIds: [] };
+  const missing = wanted.filter((id) => !has.has(id));
+  return missing.length ? { action: 'add', roleIds: missing } : { action: 'remove', roleIds: wanted };
+}
+
+function alertRolesFor(requiredCredentials, alertRoles) {
+  const ids = new Set();
+  for (const row of requiredCredentials ?? []) {
+    for (const code of row.anyOf ?? []) {
+      const id = alertRoles.get(String(code).toUpperCase());
+      if (id) ids.add(id);
+    }
+  }
+  return ids.size ? [...ids] : null;
+}
+
+function isStaffable(position) {
+  return Boolean(position?.callsign) && !position.retired && (position.requiredCredentials?.length ?? 0) > 0;
+}
+
+function sessionFor(cid, facilities) {
+  if (cid == null) return null;
+  for (const facility of facilities ?? []) {
+    const found = facility.controllers.find((c) => String(c.cid) === String(cid));
+    if (found) return found;
+  }
+  return null;
+}
+
+const MAX_OPTIONS = 25;
+
+function staffingOptions(cmsPositions, facilityId, online = {}, limit = MAX_OPTIONS) {
+  const parentOf = new Map();
+  for (const p of cmsPositions ?? []) {
+    for (let f = p?.facility; f?.id; f = f.parent) parentOf.set(f.id, f.parent?.id ?? parentOf.get(f.id) ?? null);
+  }
+  const chain = (id) => {
+    const up = [];
+    for (let at = parentOf.get(id), seen = new Set([id]); at && !seen.has(at); at = parentOf.get(at)) {
+      up.push(at);
+      seen.add(at);
+    }
+    return up;
+  };
+
+  const above = chain(facilityId);
+  const rank = (id) => {
+    if (id === facilityId) return 0;
+    const up = above.indexOf(id);
+    if (up !== -1) return 1 + up;
+    const down = chain(id).indexOf(facilityId);
+    return down === -1 ? null : 1 + above.length + down;
+  };
+
+  const takenIds = new Set(online.positionIds ?? []);
+  const takenCallsigns = new Set([...(online.callsigns ?? [])].map((c) => c.toUpperCase()));
+  return (cmsPositions ?? [])
+    .filter(isStaffable)
+    .filter((p) => !takenIds.has(p.id) && !takenCallsigns.has(p.callsign.toUpperCase()))
+    .map((p) => ({ p, rank: rank(p.facility?.id) }))
+    .filter((entry) => entry.rank !== null)
+    .sort((a, b) => a.rank - b.rank || Number(Boolean(b.p.starred)) - Number(Boolean(a.p.starred)) || a.p.callsign.localeCompare(b.p.callsign))
+    .slice(0, limit)
+    .map((entry) => entry.p);
+}
+
+module.exports = { MAX_OPTIONS, alertRolesByCode, heldCodes, optInAction, alertRolesFor, isStaffable, sessionFor, staffingOptions };
