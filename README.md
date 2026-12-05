@@ -255,6 +255,7 @@ Apps serve **groups**, and larry turns each into a Discord role, plus a private 
 - `src/ironmic.js`: Iron Mic positions, vNAS Stats totals and the leaderboard embed. `src/ironmicCommand.js`: the `/ironmic` command.
 - `src/http.js`: the 15-second time limit on the status loop's requests, and the timeout report.
 - `src/feed.js`: fetches the [vNAS controller feed](https://docs.virtualnas.net/data-admin/controller-feed/), the vNAS ARTCC data (facility and position list) and [VATSIM ATC bookings](https://atc-bookings.vatsim.net/), groups controllers by facility and tracks activation times.
+- `src/positionGroups.js`: the TeamSpeak position groups' rule: from the home ARTCC's and its neighbours' vNAS data, every position's tag and the tags in talk-power order. Its tests read saved copies of ZID's and ZDC's vNAS files in `test/fixtures/`.
 - `src/status.js`: decides each facility's status and parses "Online until" from controller info.
 - `src/embeds.js`: the embed layout.
 - `src/traffic.js`: counts aircraft on each position's frequency from the transceivers feed, and decides when a position is busy enough to alert.
