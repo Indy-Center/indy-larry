@@ -35,6 +35,23 @@ describe('POST /bot/cid', () => {
     expect(await res.json()).toEqual({ cid: null });
   });
 
+  it('answers the Discord account identity holds for a CID', async () => {
+    const res = await post({ cid: '1234567' });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ discordId: LINKED });
+    expect(env.IDENTITY.apiCalls).toEqual(['GET /api/users/1234567']);
+  });
+
+  it('answers null for a CID identity does not know or that has no Discord account', async () => {
+    env = { BOT_EVENTS_SECRET: SECRET, ...identityEnv([idUser(1234567, LINKED), idUser(7654321)]) };
+    larry = new Larry({} as ExecutionContext, env as never);
+    for (const cid of ['7654321', '1111111']) {
+      const res = await post({ cid });
+      expect(res.status, cid).toBe(200);
+      expect(await res.json(), cid).toEqual({ discordId: null });
+    }
+  });
+
   it('answers 401 without the bot secret and asks identity nothing', async () => {
     for (const authorization of [null, 'Bearer not-the-secret', SECRET]) {
       expect((await post({ discordId: LINKED }, authorization)).status, String(authorization)).toBe(401);
@@ -42,8 +59,8 @@ describe('POST /bot/cid', () => {
     expect(env.IDENTITY.apiCalls).toEqual([]);
   });
 
-  it('answers 400 to a body without a Discord ID', async () => {
-    for (const body of [{}, { discordId: 'not-an-id' }, { discordId: 500000000000000007 }, 'not json', null]) {
+  it('answers 400 to a body without a Discord ID or a CID', async () => {
+    for (const body of [{}, { discordId: 'not-an-id' }, { discordId: 500000000000000007 }, { cid: 1234567 }, { cid: 'abc' }, 'not json', null]) {
       expect((await post(body)).status, JSON.stringify(body)).toBe(400);
     }
     expect(env.IDENTITY.apiCalls).toEqual([]);

@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { cidLookup } = require('../src/cidLookup');
+const { cidLookup, discordLookup } = require('../src/cidLookup');
 
 const quiet = { error() {} };
 const answer = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
@@ -52,4 +52,25 @@ test('cidLookup gives up on a Worker that does not answer in time', async () => 
     fetch: (url, init) => new Promise((resolve, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason))),
   });
   assert.equal(await lookup('1'), null);
+});
+
+test('discordLookup asks the Worker for the Discord account of a CID', async () => {
+  const calls = [];
+  const lookup = discordLookup({
+    workerUrl: 'https://larry.example',
+    secret: 's',
+    log: quiet,
+    fetch: async (url, init) => {
+      calls.push([url, init.body]);
+      return answer({ discordId: '500000000000000007' });
+    },
+  });
+  assert.equal(await lookup('1234567'), '500000000000000007');
+  assert.equal(await lookup('1234567'), '500000000000000007');
+  assert.deepEqual(calls, [['https://larry.example/bot/cid', '{"cid":"1234567"}']]);
+});
+
+test('discordLookup answers null for a CID with no Discord account', async () => {
+  const lookup = discordLookup({ workerUrl: 'https://larry.example', secret: 's', log: quiet, fetch: async () => answer({ discordId: null }) });
+  assert.equal(await lookup('1234567'), null);
 });

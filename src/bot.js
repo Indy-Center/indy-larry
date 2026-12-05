@@ -16,7 +16,7 @@ const { Notifications, parseRoles, parseAreas } = require('./notify');
 const { IronMic } = require('./ironmicCommand');
 const { saveStateFile } = require('./stateFile');
 const { memberJoinHandler } = require('./botEvents');
-const { cidLookup } = require('./cidLookup');
+const { cidLookup, discordLookup } = require('./cidLookup');
 
 const config = {
   token: process.env.DISCORD_TOKEN,
@@ -47,6 +47,7 @@ const notifyConfig = {
   stateFile: path.join(__dirname, '..', 'notify.json'),
   showNames: config.showNames,
   positionIndex: () => names.index,
+  facilities: () => latestFacilities,
 };
 
 // The status loop deletes every other message the bot has in CHANNEL_ID, so panels and alerts need their own channel.
@@ -76,6 +77,7 @@ const trafficConfig = {
   },
 };
 let notifications = null;
+let latestFacilities = [];
 
 // Airspace congestion: an embed with the airborne aircraft in each ARTCC and TRACON (CONGESTION_CHANNEL_ID, or
 // CHANNEL_ID under the status board), and an alert when an area gets busy (CONGESTION_ALERT: off, uncovered,
@@ -130,6 +132,7 @@ let ironMic = null;
 // Off unless WORKER_URL and BOT_EVENTS_SECRET are both set. It needs the Server Members intent.
 const joinSync = process.env.WORKER_URL && process.env.BOT_EVENTS_SECRET ? { workerUrl: process.env.WORKER_URL, secret: process.env.BOT_EVENTS_SECRET } : null;
 notifyConfig.cidOf = joinSync ? cidLookup(joinSync) : null;
+notifyConfig.discordIdOf = joinSync ? discordLookup(joinSync) : null;
 if (!joinSync && (process.env.WORKER_URL || process.env.BOT_EVENTS_SECRET)) {
   console.error('Join sync needs both WORKER_URL and BOT_EVENTS_SECRET; turning it off.');
 }
@@ -413,7 +416,8 @@ async function refresh() {
     const facilities = groupByFacility(feed, { ...config, activeSince });
     applyNames(await getNames(), facilities, bookings);
     const entries = board.update(facilities, bookings, new Date(), facilityTree);
-    await notifications?.reliefCheck(facilities).catch((err) => console.error(`[${new Date().toISOString()}] Relief notices failed:`, err.message));
+    latestFacilities = facilities;
+    await notifications?.reliefCheck(facilities, bookings).catch((err) => console.error(`[${new Date().toISOString()}] Relief notices failed:`, err.message));
 
     // Order matters: messages are posted in this order. Aircraft on frequency goes above the positions.
     const traffic = new Map();

@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { buildNameIndex, resolvePosition } = require('../src/names');
-const { MAX_OPTIONS, alertRolesByCode, heldCodes, optInAction, alertRolesFor, isStaffable, sessionFor, staffingOptions, onlinePositions, staffingOptionsFor, signoffsDue } = require('../src/credentials');
+const { MAX_OPTIONS, alertRolesByCode, heldCodes, optInAction, alertRolesFor, meetsRequirements, requirementsText, areaKeyFor, isStaffable, sessionFor, staffingOptions, onlinePositions, staffingOptionsFor, signoffsDue, bookedAfter } = require('../src/credentials');
 
 const role = (label, roleId) => ({ label, roleId });
 const areas = [
@@ -103,6 +103,13 @@ test('staffingOptions leaves out positions someone is on', () => {
   assert.deepEqual(callsigns(staffingOptions(cms, 'AID', { positionIds: ['p1'], callsigns: ['ind_gnd'] })), ['AID_TWR', 'IND_E_APP', 'IND_83_CTR']);
 });
 
+test('staffingOptions hides the splits of a position until its main one is open', () => {
+  const split = (id, callsign, starred) => ({ id, callsign, facility: CVG, starred, requiredCredentials: req('T-RC'), retired: false });
+  const list = [split('a1', 'CVG_W_APP', true), split('a2', 'CVG_N_APP', false), split('a3', 'CVG_S_APP', false), split('r1', 'CVG_1_RMP', false)];
+  assert.deepEqual(callsigns(staffingOptions(list, 'CVG')), ['CVG_W_APP', 'CVG_1_RMP']);
+  assert.deepEqual(callsigns(staffingOptions(list, 'CVG', { callsigns: ['CVG_W_APP'] })), ['CVG_1_RMP', 'CVG_N_APP', 'CVG_S_APP']);
+});
+
 test('staffingOptions stops at the Discord limit and handles an unknown facility', () => {
   assert.equal(MAX_OPTIONS, 25);
   assert.deepEqual(callsigns(staffingOptions(cms, 'AID', {}, 2)), ['AID_GND', 'AID_TWR']);
@@ -155,4 +162,46 @@ test('staffingOptionsFor starts from the facility of the position the requester 
   assert.deepEqual(staffingOptionsFor(index, null, facilities), []);
   assert.deepEqual(staffingOptionsFor(index, { callsign: 'XYZ_TWR' }, facilities), []);
   assert.deepEqual(staffingOptionsFor(null, session, facilities), []);
+});
+
+test('areaKeyFor guesses the area from the callsign when the CMS has no answer', () => {
+  assert.equal(areaKeyFor('ind_gnd'), 'cab');
+  assert.equal(areaKeyFor('CVG_DEL'), 'cab');
+  assert.equal(areaKeyFor('IND_E_APP'), 'tracon');
+  assert.equal(areaKeyFor('IND_83_CTR'), 'enroute');
+  assert.equal(areaKeyFor('ZID_TMU'), null);
+  assert.equal(areaKeyFor(''), null);
+});
+
+test('signoffsDue can pick the closings that come from a booking instead', () => {
+  const memory = {};
+  const facilities = [{ controllers: [closingAt('1', 'p1', 15, 'booking'), closingAt('2', 'p2', 10)] }];
+  assert.deepEqual(signoffsDue(facilities, memory, NOW, 'booking').due.map((c) => c.cid), ['1']);
+  assert.deepEqual(memory, { '1:p1': NOW + 15 * MIN });
+  assert.deepEqual(signoffsDue(facilities, memory, NOW + MIN, 'booking'), { due: [], changed: false });
+});
+
+test('bookedAfter is true when someone else has the position booked from that time', () => {
+  const at = NOW + 15 * MIN;
+  const booking = (cid, callsign, startMin, endMin) => ({ cid, callsign, start: new Date(NOW + startMin * MIN), end: new Date(NOW + endMin * MIN) });
+  const controller = { cid: '1', callsign: 'IND_1_GND', defaultCallsign: 'IND_GND' };
+  assert.equal(bookedAfter([booking('2', 'IND_GND', 15, 120)], controller, at), true);
+  assert.equal(bookedAfter([booking('2', 'IND_GND', 18, 120)], controller, at), true);
+  assert.equal(bookedAfter([booking('2', 'IND_GND', 0, 120)], controller, at), true);
+  assert.equal(bookedAfter([booking('2', 'IND_GND', 40, 120)], controller, at), false);
+  assert.equal(bookedAfter([booking('1', 'IND_GND', 15, 120)], controller, at), false);
+  assert.equal(bookedAfter([booking('2', 'IND_E_TWR', 15, 120)], controller, at), false);
+  assert.equal(bookedAfter([booking('2', 'IND_GND', -60, 15)], controller, at), false);
+  assert.equal(bookedAfter([], controller, at), false);
+});
+
+test('meetsRequirements needs one role from every row of the position', () => {
+  const center = req('E-RC', 'T2-CTR');
+  assert.equal(meetsRequirements(['E-RC', 'T2-CTR', 'Member'], center), true);
+  assert.equal(meetsRequirements(['E-RC'], center), false);
+  assert.equal(meetsRequirements(['a-gc'], [{ anyOf: ['S-GC', 'A-GC'] }]), true);
+  assert.equal(meetsRequirements(['S-LC'], [{ anyOf: ['S-GC', 'A-GC'] }]), false);
+  assert.equal(meetsRequirements([], []), true);
+  assert.equal(requirementsText(center), 'E-RC and T2-CTR');
+  assert.equal(requirementsText([{ anyOf: ['S-GC', 'A-GC'] }]), 'S-GC or A-GC');
 });

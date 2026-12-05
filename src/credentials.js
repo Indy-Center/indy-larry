@@ -21,6 +21,14 @@ function optInAction(codes, roleIds, alertRoles) {
   return missing.length ? { action: 'add', roleIds: missing } : { action: 'remove', roleIds: wanted };
 }
 
+function areaKeyFor(callsign) {
+  const suffix = String(callsign ?? '').trim().toUpperCase().split('_').pop();
+  if (['DEL', 'GND', 'TWR', 'RMP'].includes(suffix)) return 'cab';
+  if (['APP', 'DEP'].includes(suffix)) return 'tracon';
+  if (suffix === 'CTR') return 'enroute';
+  return null;
+}
+
 function alertRolesFor(requiredCredentials, alertRoles) {
   const ids = new Set();
   for (const row of requiredCredentials ?? []) {
@@ -30,6 +38,15 @@ function alertRolesFor(requiredCredentials, alertRoles) {
     }
   }
   return ids.size ? [...ids] : null;
+}
+
+function meetsRequirements(roleNames, requiredCredentials) {
+  const names = new Set([...roleNames].map((name) => name.trim().toUpperCase()));
+  return (requiredCredentials ?? []).every((row) => (row.anyOf ?? []).some((code) => names.has(String(code).toUpperCase())));
+}
+
+function requirementsText(requiredCredentials) {
+  return (requiredCredentials ?? []).map((row) => (row.anyOf ?? []).join(' or ')).filter(Boolean).join(' and ');
 }
 
 function isStaffable(position) {
@@ -72,9 +89,16 @@ function staffingOptions(cmsPositions, facilityId, online = {}, limit = MAX_OPTI
 
   const takenIds = new Set(online.positionIds ?? []);
   const takenCallsigns = new Set([...(online.callsigns ?? [])].map((c) => c.toUpperCase()));
-  return (cmsPositions ?? [])
-    .filter(isStaffable)
-    .filter((p) => !takenIds.has(p.id) && !takenCallsigns.has(p.callsign.toUpperCase()))
+  const staffable = (cmsPositions ?? []).filter(isStaffable);
+  const taken = (p) => takenIds.has(p.id) || takenCallsigns.has(p.callsign.toUpperCase());
+  const groupOf = (p) => `${p.facility?.id}:${p.callsign.toUpperCase().split('_').pop()}`;
+  const mains = new Map(staffable.filter((p) => p.starred).map((p) => [groupOf(p), p]));
+  const offered = (p) => {
+    const main = mains.get(groupOf(p));
+    return !main || p === main || taken(main);
+  };
+  return staffable
+    .filter((p) => !taken(p) && offered(p))
     .map((p) => ({ p, rank: rank(p.facility?.id) }))
     .filter((entry) => entry.rank !== null)
     .sort((a, b) => a.rank - b.rank || Number(Boolean(b.p.starred)) - Number(Boolean(a.p.starred)) || a.p.callsign.localeCompare(b.p.callsign))
@@ -112,7 +136,7 @@ const MINUTE = 60_000;
 const SAME_SIGNOFF_MS = 10 * MINUTE;
 const SIGNOFF_MEMORY_MS = 60 * MINUTE;
 
-function signoffsDue(facilities, memory, now) {
+function signoffsDue(facilities, memory, now, source = 'info') {
   let changed = false;
   for (const [key, at] of Object.entries(memory)) {
     if (at + SIGNOFF_MEMORY_MS <= now) {
@@ -123,7 +147,7 @@ function signoffsDue(facilities, memory, now) {
   const due = [];
   for (const facility of facilities ?? []) {
     for (const c of facility.controllers) {
-      if (c.closing?.source !== 'info' || !c.closing.at) continue;
+      if (c.closing?.source !== source || !c.closing.at) continue;
       const at = +c.closing.at;
       if (at <= now) continue;
       const key = `${c.cid}:${c.positionId}`;
@@ -137,4 +161,13 @@ function signoffsDue(facilities, memory, now) {
   return { due, changed };
 }
 
-module.exports = { MAX_OPTIONS, alertRolesByCode, heldCodes, optInAction, alertRolesFor, isStaffable, sessionFor, staffingOptions, onlinePositions, sessionPosition, staffingOptionsFor, signoffsDue };
+const HANDOVER_GAP_MS = 5 * MINUTE;
+
+function bookedAfter(bookings, controller, at) {
+  const callsigns = new Set([controller.callsign, controller.defaultCallsign].filter(Boolean).map((c) => c.toUpperCase()));
+  return (bookings ?? []).some(
+    (b) => String(b.cid) !== String(controller.cid) && callsigns.has(String(b.callsign).toUpperCase()) && b.start - at <= HANDOVER_GAP_MS && b.end - at > HANDOVER_GAP_MS,
+  );
+}
+
+module.exports = { MAX_OPTIONS, alertRolesByCode, heldCodes, optInAction, alertRolesFor, meetsRequirements, requirementsText, areaKeyFor, isStaffable, sessionFor, staffingOptions, onlinePositions, sessionPosition, staffingOptionsFor, signoffsDue, bookedAfter };

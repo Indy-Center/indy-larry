@@ -23,11 +23,6 @@ const RELIEF_OPTIONS = [
   { value: 'off', label: 'Opt out' },
 ];
 
-const REQUEST_TYPES = [
-  { value: 'break', label: 'Break', description: 'Ask for someone to relieve you' },
-  { value: 'staffing', label: 'Staffing', description: 'Ask for another position to open' },
-];
-
 const text = (content) => new TextDisplayBuilder().setContent(content);
 
 /** One drop-down per item, each in its own row, with the item's name as the placeholder. */
@@ -44,12 +39,13 @@ function reliefPanel(positions, { optIn = false } = {}) {
   if (optIn) {
     panel
       .addTextDisplayComponents(
-        text('Press **Opt in / out** to be notified when controllers request a break or additional staffing on any position you are certified for.'),
-        text(`-# Press it again to stop. Temporary gives the same notifications for ${MIN_HOURS}–${MAX_HOURS} hours.`),
+        text('Press **Opt in / out** to be notified when controllers request relief or additional staffing on any position you are certified for, or **Choose** to pick which ones.'),
+        text(`-# Press Opt in / out again to stop. Temporary lets you pick too, for ${MIN_HOURS}–${MAX_HOURS} hours.`),
       )
       .addActionRowComponents(
         new ActionRowBuilder().addComponents(
           new ButtonBuilder().setCustomId('relief:optin').setLabel('Opt in / out').setEmoji('🔔').setStyle(ButtonStyle.Primary),
+          new ButtonBuilder().setCustomId('relief:choose').setLabel('Choose').setEmoji('☑️').setStyle(ButtonStyle.Secondary),
           new ButtonBuilder().setCustomId('relief:temp').setLabel('Temporary').setEmoji('⏱️').setStyle(ButtonStyle.Secondary),
         ),
       );
@@ -80,8 +76,60 @@ function hoursModal(position) {
     .addLabelComponents(hoursInput());
 }
 
-function allHoursModal() {
-  return new ModalBuilder().setCustomId('relief:allhours').setTitle('Temporary · my certifications').addLabelComponents(hoursInput());
+function choicePicker(codes, chosen) {
+  const picked = new Set(chosen);
+  return new ActionRowBuilder().addComponents(
+    new StringSelectMenuBuilder()
+      .setCustomId('relief:pick')
+      .setPlaceholder('Pick notifications')
+      .setMinValues(0)
+      .setMaxValues(codes.length)
+      .addOptions(codes.map((code) => ({ label: code, value: code, default: picked.has(code) }))),
+  );
+}
+
+function bookingAsk(callsign, at) {
+  const seconds = Math.floor(at / 1000);
+  return {
+    content: `Your booking on **${callsign}** ends at **${zuluNow(at)}Z** (<t:${seconds}:t>, <t:${seconds}:R>). Are you staying on after that, or heading off?`,
+    components: [
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId('signoff:stay').setLabel('Staying on').setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder().setCustomId('signoff:off').setLabel('Heading off').setStyle(ButtonStyle.Primary),
+      ),
+    ],
+  };
+}
+
+function claimMessages(alert, claimerId, requesterId, unclaimed = false) {
+  const position = `**${alert.fields.position}**`;
+  const seconds = alert.expiresAt ? Math.floor(alert.expiresAt / 1000) : null;
+  const zulu = /^\d{4}$/.test(alert.fields.stay ?? '') ? ` for **${alert.fields.stay}Z**` : '';
+  const time = zulu && seconds ? `${zulu} (<t:${seconds}:t>, <t:${seconds}:R>)` : zulu;
+  const staffing = alert.type === 'staffing';
+  const theirs = staffing ? `staffing request for ${position}` : `position ${position}${time}`;
+  const from = requesterId ? ` from <@${requesterId}>` : alert.fields.controller ? ` from ${alert.fields.controller}` : '';
+  return {
+    requester: unclaimed ? `<@${claimerId}> is no longer taking your ${theirs}. It is open again.` : `<@${claimerId}> claimed your ${theirs}.`,
+    claimer: unclaimed ? null : `You claimed ${staffing ? `the staffing request for ${position}` : `${position}${time}`}${from}.`,
+  };
+}
+
+function allHoursModal(codes = []) {
+  const modal = new ModalBuilder().setCustomId('relief:allhours').setTitle('Temporary notifications').addLabelComponents(hoursInput());
+  if (!codes.length) return modal;
+  return modal.addLabelComponents(
+    new LabelBuilder()
+      .setLabel('Which notifications?')
+      .setStringSelectMenuComponent(
+        new StringSelectMenuBuilder()
+          .setCustomId('codes')
+          .setPlaceholder('Pick notifications')
+          .setMinValues(1)
+          .setMaxValues(codes.length)
+          .addOptions(codes.map((code) => ({ label: code, value: code, default: true }))),
+      ),
+  );
 }
 
 /** "4" -> 4; anything that isn't a whole number from MIN_HOURS to MAX_HOURS -> null. */
@@ -92,15 +140,20 @@ function parseHours(value) {
   return hours >= MIN_HOURS && hours <= MAX_HOURS ? hours : null;
 }
 
-function requestPanel(areas) {
+function requestPanel() {
   return new ContainerBuilder()
     .setAccentColor(0xe67e22)
     .addTextDisplayComponents(
-      text('## Controller Break/Staffing Notification System'),
-      text('Use the menus below to request a break or additional positions to come online for specific positions.'),
-      text('-# Pick Break or Staffing on your area. The position you enter decides who is notified.'),
+      text('## Controller Relief/Staffing Requests'),
+      text('Press **Request relief** to ask for someone to take over your position, or **Request staffing** to ask for another position to open.'),
+      text('-# The position decides who is notified. If you are online, Larry fills in your position for you.'),
     )
-    .addActionRowComponents(...menus(areas, 'request:area', (a) => a.key, REQUEST_TYPES));
+    .addActionRowComponents(
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId('request:break').setLabel('Request relief').setEmoji('🙋').setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId('request:staffing').setLabel('Request staffing').setEmoji('📣').setStyle(ButtonStyle.Secondary),
+      ),
+    );
 }
 
 function ironMicPanel() {
@@ -169,10 +222,10 @@ function parseZulu(value, now = Date.now()) {
   return +at;
 }
 
-/** The form a controller fills in after picking a request type on an area. */
-function requestModal(type, area, { session = null, options = [] } = {}) {
+/** The form a controller fills in after pressing a request button. */
+function requestModal(type, { session = null, options = [] } = {}) {
   const fromSession = type === 'break' ? Boolean(session) : options.length > 0;
-  const modal = new ModalBuilder().setCustomId(`request:modal:${type}:${area.key}${fromSession ? ':s' : ''}`);
+  const modal = new ModalBuilder().setCustomId(`request:modal:${type}${fromSession ? ':s' : ''}`);
   const stay = new LabelBuilder()
     .setLabel(`Stay on until (Zulu HHMM) · now ${zuluNow()}Z`)
     .setTextInputComponent(shortInput('stay', 'e.g. 0200', { min: 4, max: 4 }));
@@ -181,14 +234,14 @@ function requestModal(type, area, { session = null, options = [] } = {}) {
     .setTextInputComponent(shortInput('reason', 'e.g. departure push, weather', { required: false, max: 100 }));
 
   if (type === 'break') {
-    if (session) return modal.setTitle(`Break request · ${session.callsign}`.slice(0, 45)).addLabelComponents(stay);
-    return modal.setTitle(`Break request · ${area.label}`).addLabelComponents(
+    if (session) return modal.setTitle(`Relief request · ${session.callsign}`.slice(0, 45)).addLabelComponents(stay);
+    return modal.setTitle('Relief request').addLabelComponents(
       new LabelBuilder().setLabel('Position you need relief from').setTextInputComponent(shortInput('position', 'e.g. IND_GND', { max: 20 })),
       stay,
     );
   }
   if (options.length) {
-    return modal.setTitle(`Staffing request · ${area.label}`).addLabelComponents(
+    return modal.setTitle('Staffing request').addLabelComponents(
       new LabelBuilder()
         .setLabel('Position Requested')
         .setStringSelectMenuComponent(
@@ -202,7 +255,7 @@ function requestModal(type, area, { session = null, options = [] } = {}) {
       reason,
     );
   }
-  return modal.setTitle(`Staffing request · ${area.label}`).addLabelComponents(
+  return modal.setTitle('Staffing request').addLabelComponents(
     new LabelBuilder().setLabel('Position Requested').setTextInputComponent(shortInput('position', 'e.g. IND_TWR', { max: 20 })),
     reason,
   );
@@ -223,11 +276,11 @@ function alertStatus(alert, now) {
  * The alert posted for a submitted request, drawn from its stored record. The role mentions go in the
  * content so they ping; edits never ping again. Open and claimed alerts get Claim/Unclaim and Cancel
  * buttons unless `final` is set; cancelled and expired ones get none.
- * @param {{ type: string, area: string, userId: string, fields: object, roleIds: string[], createdAt: number,
+ * @param {{ type: string, userId: string, fields: object, roleIds: string[], createdAt: number,
  *   expiresAt: number|null, status: 'open'|'claimed'|'cancelled'|'expired', claimedBy: string|null }} alert
  */
 function requestAlert(alert, { final = false } = {}) {
-  const { type, area, userId, fields, status } = alert;
+  const { type, userId, fields, status } = alert;
   const embed = new EmbedBuilder().setTimestamp(alert.createdAt);
   if (type === 'signoff') {
     embed
@@ -241,7 +294,7 @@ function requestAlert(alert, { final = false } = {}) {
   } else if (type === 'break') {
     embed
       .setColor(0xf1c40f)
-      .setTitle(`Break requested · ${area}`)
+      .setTitle(`Relief requested · ${fields.position}`)
       .addFields(
         { name: 'Requested by', value: `<@${userId}>`, inline: true },
         { name: 'Relief needed on', value: fields.position, inline: true },
@@ -250,7 +303,7 @@ function requestAlert(alert, { final = false } = {}) {
   } else {
     embed
       .setColor(0xe67e22)
-      .setTitle(`Staffing requested · ${area}`)
+      .setTitle(`Staffing requested · ${fields.position}`)
       .addFields(
         { name: 'Requested by', value: `<@${userId}>`, inline: true },
         { name: 'Requested', value: fields.position, inline: true },
@@ -281,10 +334,12 @@ function requestAlert(alert, { final = false } = {}) {
 module.exports = {
   MIN_HOURS,
   MAX_HOURS,
-  REQUEST_TYPES,
   reliefPanel,
   hoursModal,
   allHoursModal,
+  bookingAsk,
+  claimMessages,
+  choicePicker,
   parseHours,
   parseZulu,
   zuluNow,
