@@ -228,7 +228,7 @@ The Worker replaces VATUSA's Discord bot and the legacy TeamSpeak bot: it works 
 - **On connect, on reconnect, and the quiet alert** (`worker/src/platforms/teamspeak-links.ts`, `syncOnConnect` in `worker/src/role-sync.ts`, `worker/src/teamspeak-quiet.ts`): a `client-connected` for a UID a member holds queues that member's TeamSpeak job (`ts-sync-cid`), unless they were synced in the last 5 minutes: an earlier connect's job (`role-sync:connect:<cid>` in KV, 5 minutes) or a `syncMembers` one (`role-sync:member:<cid>`, 2 minutes) stands, logged as `Role sync: CID <cid> connected to TeamSpeak; synced in the last 5 minutes, so no new sync`. A `reconnected` result (teamspeak-bot's ServerQuery connection is back after TeamSpeak restarted) runs TeamSpeak's part of a run, `startRoleSync(env, ['teamspeak'])`: fresh lists and a new `report-accounts`, whose answer queues every identity's job. Discord's part waits for the cron as usual. larry keeps the time of the last result of any kind from teamspeak-bot, heartbeats included (`teamspeak-bot:last-result` in KV). The cron checks it before its run: with none for 30 minutes it posts "teamspeak-bot hasn't reported in 30 minutes. TeamSpeak groups aren't syncing." to `tech-team-alerts` once (`teamspeak-bot:quiet` in KV), and the next result posts "teamspeak-bot is back." and clears it, so a later silence posts again. If larry has never kept a time (the bot hasn't reported yet), the cron posts nothing. Both alerts post in `dry-run` and `live`, and need `tech-team-alerts` in `SEND_CHANNELS`, as the other alerts do.
 - **Mode**: the `ROLE_SYNC_MODE` var in `wrangler.jsonc`, for both platforms. `dry-run` (the default) logs the roles, groups and nickname it would change and changes nothing: it queues no `set-groups` or `send-text` job (it still asks teamspeak-bot for its accounts, which changes nothing). The one exception is Link Discord's join, which happens in both modes (the link RPCs, above). So in `dry-run` an unlinked identity that connects is sent no link (`Link TeamSpeak (dry run): would send TeamSpeak <uid> a link`) and keeps its groups (`would remove groups <ids> from unlinked TeamSpeak <uid>`), and an unlink or relink logs `Link TeamSpeak (dry run): would remove every managed group from TeamSpeak <uid>` and still writes the link. `live` changes them: each member's job reads their roles and nickname from the server again, then adds and removes their mapped roles, sets their nickname and queues their `set-groups`. A Discord failure fails that member's job, so the queue retries it and then parks it in `role-sync-dlq`; the other members' jobs carry on. To switch, change `"ROLE_SYNC_MODE": "dry-run"` to `"live"` in `worker/wrangler.jsonc` and merge (the deploy sets it), or back to `dry-run` to stop changing Discord and TeamSpeak; no code changes. Any other value makes the cron and the consumer refuse to run.
 
-It needs the Server Members intent to list the server; without it the cron fails and queues nothing. The bot asks for the same intent (Guild Members) when `WORKER_URL` and `BOT_EVENTS_SECRET` are set, to hear joins; with either blank the join sync is off. To run the cron locally: `npx wrangler dev --test-scheduled`, then open `http://localhost:8787/__scheduled`.
+It needs the Server Members intent to list the server; without it the cron fails and queues nothing. The bot asks for the same intent (Guild Members) when `WORKER_URL` and `BOT_EVENTS_SECRET` are set, to hear joins; with either blank the join sync is off. To run the cron locally, see [The Worker](#the-worker).
 
 ## Group sync
 
@@ -275,11 +275,26 @@ Apps serve **groups**, and larry turns each into a Discord role, plus a private 
 
 ## Local development
 
+Larry has two halves, and each runs on its own: the bot (the status board, panels and `/ironmic`, in `src/`) and the Worker (sending for other apps, the role sync and the group sync, in `worker/`). **The bot doesn't need the Worker.** It only talks to the Worker to report joins, and with `WORKER_URL` blank it skips that. Run whichever half you're changing.
+
+You need Node 22 or later, and a Discord server of your own to test in.
+
+### A test Discord server and bot
+
+1. Make a Discord server to test in. Never point a local copy at Indy Center's server: the Worker's role sync changes real members' roles and nicknames, and two bots on one channel delete each other's embeds.
+2. Create an application at https://discord.com/developers/applications, add a bot, and copy its token. Turn on the **Server Members** intent under **Bot** (the role sync and the join sync need it).
+3. Invite it to your server with the `bot` and `applications.commands` scopes and the **Manage Roles**, **Manage Nicknames**, **View Channels**, **Send Messages**, **Embed Links** and **Read Message History** permissions.
+4. Turn on **Developer Mode** in Discord (**User Settings → Advanced**) so you can right-click a channel, role or server and **Copy ID**.
+
+### The bot
+
 ```bash
 npm install
 cp deploy/.env.example .env # then fill in DISCORD_TOKEN, CHANNEL_ID and ARTCC_IDS=ZID
 npm start            # npm.cmd start in Windows PowerShell
 ```
+
+The other settings in `.env` are optional, and blank ones use their defaults (see the comments in `deploy/.env.example`). Leave `WORKER_URL` and `BOT_EVENTS_SECRET` blank unless you're running the Worker too (below). Leave `ERROR_CHANNEL_ID` blank, or set it to a channel in your test server.
 
 Or in Docker:
 
@@ -288,18 +303,52 @@ docker build -t vnas-discord-bot .
 docker run --rm --env-file .env -v vnas-discord-bot-state:/data vnas-discord-bot
 ```
 
-Create the bot at https://discord.com/developers/applications and give it the View Channel, Send Messages, Embed Links and Read Message History permissions in a channel of its own. It owns its messages there and removes any of its old ones on startup.
+The bot owns its messages in `CHANNEL_ID` and removes any of its old ones on startup, so give it a channel of its own.
 
-Use a test channel, or stop the production bot first. Two copies with the same token keep deleting each other's embeds.
+`state.json` is created on first run. It records which message belongs to which facility, and when each controller went active, so restarts edit the same messages. It isn't committed, and neither are `notify.json`, `ironmic.json`, `congestion.json` and `uptime.json`. Delete them to start fresh.
 
-`state.json` is created on first run. It records which message belongs to which facility, and when each controller went active, so restarts edit the same messages. It isn't committed, and neither are `notify.json`, `ironmic.json`, `congestion.json` and `uptime.json`.
+### The Worker
+
+```bash
+cd worker
+npm install
+cp .dev.vars.example .dev.vars # then fill it in; see below
+npm run dev                    # wrangler dev, on http://localhost:8787
+```
+
+`wrangler dev` runs the Worker on your machine. You don't need a Cloudflare account or `wrangler login`: the KV namespace, the queues and the TeamSpeak jobs Durable Object are local copies, kept in `worker/.wrangler/`, so nothing touches production's. Delete `worker/.wrangler/` to start fresh.
+
+In `.dev.vars`:
+
+- `DISCORD_TOKEN`: your test bot's token. `GUILD_ID`: your test server's ID.
+- `SEND_CHANNELS`: at least one channel in your test server, e.g. `events:<channelId>`. Add `tech-team-alerts:<channelId>` if you want to see the role sync's alerts.
+- `ROLE_SYNC_MODE=dry-run`: keep this line. It overrides the `live` in `wrangler.jsonc`, so the role sync only logs what it would change.
+- `BOT_EVENTS_SECRET` and `TEAMSPEAK_BOT_SECRET`: any made-up values.
+- Leave `IDENTITY_CLIENT_ID`, `IDENTITY_CLIENT_SECRET`, `DISCORD_JOIN_BOT_TOKEN` and `GROUP_SYNC_TRAINING` blank unless you're working on those.
+
+`.dev.vars` isn't committed.
+
+**What works on its own.** Sending, editing and deleting messages, the queues, the `/bot/events` and `/teamspeak/` routes, the TeamSpeak jobs and error reports all work with only `.dev.vars`. The Worker's two service bindings, `IDENTITY` (the `id` Worker) and `TRAINING` (`training-tools`), show as `[not connected]` at startup. Anything that looks up a CID's Discord link calls identity, so with identity not connected those calls fail: the role sync's member jobs, `syncMembers()`, `mentionCids`, `enqueueDirect({ cid })`, the link RPCs and the TeamSpeak links. Keep `GROUP_SYNC_TRAINING` blank (off) and the group sync doesn't call training.
+
+**Connecting identity or training.** Clone that app's repository and run its own `wrangler dev` in another terminal. Wrangler connects Workers running locally on the same machine by name, and the binding changes to `[connected]`. Larry's `IDENTITY_CLIENT_ID` and `IDENTITY_CLIENT_SECRET` then need to be a client registered in your local identity.
+
+**Running the cron.** Scheduled runs don't fire on their own in `wrangler dev`. Trigger the role sync with `curl "http://localhost:8787/cdn-cgi/local/scheduled"` while it's running.
+
+**Calling the RPC methods.** Callers reach `send()` and the rest over a service binding, not HTTP. To try one, run the calling app's `wrangler dev` alongside this one, with `"services": [{ "binding": "LARRY", "service": "indy-larry" }]` in its config. Or call the method from a test in `worker/tests/`, which needs no Discord at all (see [Tests](#tests)).
+
+### Both together
+
+To test the join sync end to end, run the Worker as above, then in the bot's `.env` set `WORKER_URL=http://localhost:8787` and `BOT_EVENTS_SECRET` to the value in `worker/.dev.vars`. Use the same bot token and test server for both. When someone joins your test server, the bot posts to the Worker, which queues their role sync (it needs identity connected to find their CID).
 
 ## Tests
 
 ```bash
 npm test
 bash test/backup/roundtrip.sh # the backup round trip; needs Docker
+cd worker && npm test && npm run typecheck # the Worker's; needs no .dev.vars, Discord or Cloudflare
 ```
+
+The Worker's tests run in Node against stand-ins for Discord, VATUSA, identity and Cloudflare's bindings (`worker/tests/fake-*.ts`).
 
 ## Deployment
 
