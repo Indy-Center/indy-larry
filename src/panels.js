@@ -44,12 +44,12 @@ function reliefPanel(positions, { optIn = false } = {}) {
   if (optIn) {
     panel
       .addTextDisplayComponents(
-        text('Press **Opt in** to be notified when controllers request a break or additional staffing on any position you are certified for.'),
-        text(`-# Opt in again to stop. Temporary gives the same notifications for ${MIN_HOURS}–${MAX_HOURS} hours.`),
+        text('Press **Opt in / out** to be notified when controllers request a break or additional staffing on any position you are certified for.'),
+        text(`-# Press it again to stop. Temporary gives the same notifications for ${MIN_HOURS}–${MAX_HOURS} hours.`),
       )
       .addActionRowComponents(
         new ActionRowBuilder().addComponents(
-          new ButtonBuilder().setCustomId('relief:optin').setLabel('Opt in').setEmoji('🔔').setStyle(ButtonStyle.Primary),
+          new ButtonBuilder().setCustomId('relief:optin').setLabel('Opt in / out').setEmoji('🔔').setStyle(ButtonStyle.Primary),
           new ButtonBuilder().setCustomId('relief:temp').setLabel('Temporary').setEmoji('⏱️').setStyle(ButtonStyle.Secondary),
         ),
       );
