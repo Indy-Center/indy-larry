@@ -1,4 +1,6 @@
-# For wrangler dev: copy to .dev.vars and fill in. Use a test server's token and channels.
+# For wrangler dev: copy to .dev.vars and fill in. Use a test server's token and channels (README, Local development).
+# Keep this: it overrides "live" in wrangler.jsonc, so a local role sync only logs what it would change
+ROLE_SYNC_MODE=dry-run
 # Larry's bot token (the same one the VPS bot uses)
 DISCORD_TOKEN=
 # Channels callers may post to, as name:channelId, comma-separated, e.g. events:111,training:222
