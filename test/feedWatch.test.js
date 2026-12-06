@@ -63,7 +63,33 @@ test('a brief failure under 5 minutes posts nothing, and a good read after it po
   await s.pollFor(4 * MINUTE);
   s.vnas.answer = 'ok';
   await s.pollFor(MINUTE);
-  assert.deepEqual(s.events(), ['sessions 1']);
+  assert.deepEqual(s.events(), ['feed up', 'sessions 1']);
+});
+
+test('a fresh watcher sends up on its first good read, once, even with no outage seen', async () => {
+  const s = setup();
+  await s.poll();
+  await s.pollFor(MINUTE);
+  assert.deepEqual(s.events(), ['feed up', 'sessions 1']);
+});
+
+test('a first up the Worker refused is sent again on the next good read', async () => {
+  const s = setup();
+  s.worker.status = 500;
+  await s.poll();
+  s.worker.status = 202;
+  await s.pollFor(MINUTE);
+  assert.equal(s.events().filter((e) => e === 'feed up').length, 2); // refused, then taken, then no more
+});
+
+test('after a restart mid-outage the first failures send down at 5 minutes, then up on recovery', async () => {
+  const s = setup();
+  s.vnas.answer = 500;
+  await s.pollFor(5 * MINUTE + POLL_MS);
+  assert.deepEqual(s.events(), ['feed down']);
+  s.vnas.answer = 'ok';
+  await s.poll();
+  assert.deepEqual(s.events(), ['feed down', 'feed up', 'sessions 1']);
 });
 
 test('down is sent once at 5 minutes, the empty list once at 15, and up on the first good read', async () => {
@@ -71,21 +97,22 @@ test('down is sent once at 5 minutes, the empty list once at 15, and up on the f
   await s.poll();
   s.vnas.answer = 'throw';
   await s.pollFor(5 * MINUTE);
-  assert.deepEqual(s.events(), ['sessions 1']); // 4:45 of failure
+  const start = ['feed up', 'sessions 1'];
+  assert.deepEqual(s.events(), start); // 4:45 of failure
   await s.poll(); // 5:00
-  assert.deepEqual(s.events(), ['sessions 1', 'feed down']);
+  assert.deepEqual(s.events(), [...start, 'feed down']);
   await s.pollFor(10 * MINUTE - POLL_MS); // up to 14:45
-  assert.deepEqual(s.events(), ['sessions 1', 'feed down']);
+  assert.deepEqual(s.events(), [...start, 'feed down']);
   await s.poll(); // 15:00
-  assert.deepEqual(s.events(), ['sessions 1', 'feed down', 'sessions 0']);
+  assert.deepEqual(s.events(), [...start, 'feed down', 'sessions 0']);
   await s.pollFor(10 * MINUTE); // still down: nothing more, and nothing undoes the empty list
-  assert.deepEqual(s.events(), ['sessions 1', 'feed down', 'sessions 0']);
+  assert.deepEqual(s.events(), [...start, 'feed down', 'sessions 0']);
   s.vnas.answer = 'ok';
   await s.poll();
   // up first, then sessions as normal: the list is back
-  assert.deepEqual(s.events(), ['sessions 1', 'feed down', 'sessions 0', 'feed up', 'sessions 1']);
+  assert.deepEqual(s.events(), [...start, 'feed down', 'sessions 0', 'feed up', 'sessions 1']);
   await s.pollFor(MINUTE);
-  assert.equal(s.events().length, 5);
+  assert.equal(s.events().length, 6);
 });
 
 test('a non-200 or 304 answer counts as a failure, a 304 never does', async () => {
@@ -93,10 +120,10 @@ test('a non-200 or 304 answer counts as a failure, a 304 never does', async () =
   await s.poll();
   s.vnas.answer = '304';
   await s.pollFor(20 * MINUTE);
-  assert.deepEqual(s.events(), ['sessions 1']);
+  assert.deepEqual(s.events(), ['feed up', 'sessions 1']);
   s.vnas.answer = 503;
   await s.pollFor(5 * MINUTE + POLL_MS);
-  assert.deepEqual(s.events(), ['sessions 1', 'feed down']);
+  assert.deepEqual(s.events(), ['feed up', 'sessions 1', 'feed down']);
 });
 
 test('a good read restarts the count: two short outages never reach 5 minutes', async () => {
@@ -108,7 +135,7 @@ test('a good read restarts the count: two short outages never reach 5 minutes', 
     s.vnas.answer = '304';
     await s.poll();
   }
-  assert.deepEqual(s.events(), ['sessions 1']);
+  assert.deepEqual(s.events(), ['feed up', 'sessions 1']);
 });
 
 test('a 304 on recovery is a success: up is sent', async () => {
@@ -118,7 +145,7 @@ test('a 304 on recovery is a success: up is sent', async () => {
   await s.pollFor(5 * MINUTE + POLL_MS);
   s.vnas.answer = '304';
   await s.poll();
-  assert.deepEqual(s.events(), ['sessions 1', 'feed down', 'feed up']);
+  assert.deepEqual(s.events(), ['feed up', 'sessions 1', 'feed down', 'feed up']);
 });
 
 test('a second outage after recovery sends down and the empty list again', async () => {
@@ -130,7 +157,7 @@ test('a second outage after recovery sends down and the empty list again', async
     s.vnas.answer = 'ok';
     await s.poll();
   }
-  assert.deepEqual(s.events(), ['sessions 1', 'feed down', 'sessions 0', 'feed up', 'sessions 1', 'feed down', 'sessions 0', 'feed up', 'sessions 1']);
+  assert.deepEqual(s.events(), ['feed up', 'sessions 1', 'feed down', 'sessions 0', 'feed up', 'sessions 1', 'feed down', 'sessions 0', 'feed up', 'sessions 1']);
 });
 
 test('a down or empty list the Worker refused is sent again on the next failed read, an up on the next good read', async () => {
@@ -162,5 +189,5 @@ test('a down or empty list the Worker refused is sent again on the next failed r
   s.worker.status = 202;
   await s.poll(); // up taken
   await s.poll();
-  assert.equal(count('feed up'), 2);
+  assert.equal(count('feed up'), 3); // the first read's, the refused one, the taken one
 });
