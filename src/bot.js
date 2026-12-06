@@ -16,6 +16,7 @@ const { Notifications, parseRoles, parseAreas } = require('./notify');
 const { IronMic } = require('./ironmicCommand');
 const { saveStateFile } = require('./stateFile');
 const { memberJoinHandler } = require('./botEvents');
+const { cidLookup, discordLookup } = require('./cidLookup');
 const { startPositionGroupList } = require('./positionGroupList');
 const { positionSessionPoster } = require('./positionSessions');
 const { feedWatch, watchedFeed, feedNotifier } = require('./feedWatch');
@@ -43,10 +44,14 @@ const notifyConfig = {
   alertChannelId: process.env.ALERT_CHANNEL_ID || process.env.PANEL_CHANNEL_ID,
   positions: parseRoles(process.env.RELIEF_ROLES),
   areas: parseAreas(process.env),
+  certRoles: new Map(parseRoles(process.env.CERTIFICATION_ROLES, 'CERTIFICATION_ROLES').map((r) => [r.roleId, r.label.toUpperCase()])),
   ironMicRoleId: process.env.IRON_MIC_ROLE_ID,
   helpRoleId: process.env.HELP_ROLE_ID,
   expireMinutes: Math.max(0, Number(process.env.REQUEST_EXPIRE_MINUTES || 60) || 0),
   stateFile: path.join(__dirname, '..', 'notify.json'),
+  showNames: config.showNames,
+  positionIndex: () => names.index,
+  facilities: () => latestFacilities,
 };
 
 // The status loop deletes every other message the bot has in CHANNEL_ID, so panels and alerts need their own channel.
@@ -76,6 +81,7 @@ const trafficConfig = {
   },
 };
 let notifications = null;
+let latestFacilities = [];
 
 // Airspace congestion: an embed with the airborne aircraft in each ARTCC and TRACON (CONGESTION_CHANNEL_ID, or
 // CHANNEL_ID under the status board), and an alert when an area gets busy (CONGESTION_ALERT: off, uncovered,
@@ -130,6 +136,8 @@ let ironMic = null;
 // now; it needs the Server Members intent) and the position groups' list (on start and daily).
 // Both are off unless WORKER_URL and BOT_EVENTS_SECRET are both set.
 const workerEvents = process.env.WORKER_URL && process.env.BOT_EVENTS_SECRET ? { workerUrl: process.env.WORKER_URL, secret: process.env.BOT_EVENTS_SECRET } : null;
+notifyConfig.cidOf = workerEvents ? cidLookup(workerEvents) : null;
+notifyConfig.discordIdOf = workerEvents ? discordLookup(workerEvents) : null;
 if (!workerEvents && (process.env.WORKER_URL || process.env.BOT_EVENTS_SECRET)) {
   console.error('The join sync and the position groups need both WORKER_URL and BOT_EVENTS_SECRET; turning them off.');
 }
@@ -425,6 +433,8 @@ async function refresh() {
     const facilities = groupByFacility(feed, { ...config, activeSince });
     applyNames(await getNames(), facilities, bookings);
     const entries = board.update(facilities, bookings, new Date(), facilityTree);
+    latestFacilities = facilities;
+    notifications?.reliefCheck(facilities, bookings).catch((err) => console.error(`[${new Date().toISOString()}] Relief notices failed:`, err.message));
 
     // Order matters: messages are posted in this order. Aircraft on frequency goes above the positions.
     const traffic = new Map();

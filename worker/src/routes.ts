@@ -1,4 +1,5 @@
 import { hasBearer } from './auth';
+import { botCid } from './bot-cid';
 import { botEvent, type BotEventsEnv } from './bot-events';
 import { status } from './http';
 import { ackJobs, postResults, pullJobs, type TeamSpeakEnv } from './teamspeak-routes';
@@ -17,6 +18,7 @@ type Route = { secret: (env: RoutesEnv) => string | undefined; handle: (request:
 /** Every route, all `POST`. A route takes only its own caller's secret; anything else gets 404. */
 const ROUTES: Record<string, Route> = {
   '/bot/events': { secret: (env) => env.BOT_EVENTS_SECRET, handle: botEvent },
+  '/bot/cid': { secret: (env) => env.BOT_EVENTS_SECRET, handle: botCid },
   '/teamspeak/jobs/pull': { secret: (env) => env.TEAMSPEAK_BOT_SECRET, handle: pullJobs },
   '/teamspeak/jobs/ack': { secret: (env) => env.TEAMSPEAK_BOT_SECRET, handle: ackJobs },
   '/teamspeak/results': { secret: (env) => env.TEAMSPEAK_BOT_SECRET, handle: postResults },
