@@ -12,6 +12,7 @@ const {
   TextInputStyle,
 } = require('discord.js');
 const { formatFrequency } = require('./feed');
+const { CREDENTIAL_NAMES } = require('./credentials');
 
 // How long a Temporary relief notification role can last, in whole hours.
 const MIN_HOURS = 1;
@@ -77,14 +78,18 @@ function hoursModal(position) {
     .addLabelComponents(hoursInput());
 }
 
-function choiceModal(codes, chosen) {
+function certificationOptions(codes, chosen) {
   const picked = new Set(chosen);
+  return codes.map((code) => ({ label: code, value: code, description: CREDENTIAL_NAMES[code], default: picked.has(code) }));
+}
+
+function choiceModal(codes, chosen) {
   return new ModalBuilder()
     .setCustomId('relief:pick')
     .setTitle('Choose positions')
     .addLabelComponents(
       new LabelBuilder()
-        .setLabel('Which positions?')
+        .setLabel('Notify me for these certifications')
         .setDescription('Untick them all to stop every notification.')
         .setStringSelectMenuComponent(
           new StringSelectMenuBuilder()
@@ -93,15 +98,15 @@ function choiceModal(codes, chosen) {
             .setRequired(false)
             .setMinValues(0)
             .setMaxValues(codes.length)
-            .addOptions(codes.map((code) => ({ label: code, value: code, default: picked.has(code) }))),
+            .addOptions(certificationOptions(codes, chosen)),
         ),
     );
 }
 
-function bookingAsk(callsign, at) {
+function bookingAsk(position, at) {
   const seconds = Math.floor(at / 1000);
   return {
-    content: `Your booking on **${callsign}** ends at **${zuluNow(at)}Z** (<t:${seconds}:t>, <t:${seconds}:R>). Are you staying on after that, or heading off?`,
+    content: `Your booking on **${position}** ends at **${zuluNow(at)}Z** (<t:${seconds}:t>, <t:${seconds}:R>). Are you staying on after that, or heading off?`,
     components: [
       new ActionRowBuilder().addComponents(
         new ButtonBuilder().setCustomId('signoff:stay').setLabel('Staying on').setStyle(ButtonStyle.Secondary),
@@ -112,7 +117,7 @@ function bookingAsk(callsign, at) {
 }
 
 function claimMessages(alert, claimerId, requesterId, unclaimed = false) {
-  const position = `**${alert.fields.position}**`;
+  const position = `**${positionName(alert.fields)}**`;
   const seconds = alert.expiresAt ? Math.floor(alert.expiresAt / 1000) : null;
   const zulu = /^\d{4}$/.test(alert.fields.stay ?? '') ? ` for **${alert.fields.stay}Z**` : '';
   const time = zulu && seconds ? `${zulu} (<t:${seconds}:t>, <t:${seconds}:R>)` : zulu;
@@ -125,19 +130,20 @@ function claimMessages(alert, claimerId, requesterId, unclaimed = false) {
   };
 }
 
-function allHoursModal(codes = []) {
+function allHoursModal(codes = [], chosen = codes) {
   const modal = new ModalBuilder().setCustomId('relief:allhours').setTitle('Temporary notifications').addLabelComponents(hoursInput());
   if (!codes.length) return modal;
   return modal.addLabelComponents(
     new LabelBuilder()
-      .setLabel('Which positions?')
+      .setLabel('Notify me for these certifications')
+      .setDescription('Ticking one you already have permanently makes it temporary.')
       .setStringSelectMenuComponent(
         new StringSelectMenuBuilder()
           .setCustomId('codes')
           .setPlaceholder('Pick notifications')
           .setMinValues(1)
           .setMaxValues(codes.length)
-          .addOptions(codes.map((code) => ({ label: code, value: code, default: true }))),
+          .addOptions(certificationOptions(codes, chosen)),
       ),
   );
 }
@@ -244,7 +250,7 @@ function requestModal(type, { session = null, options = [] } = {}) {
     .setTextInputComponent(shortInput('reason', 'e.g. departure push, weather', { required: false, max: 100 }));
 
   if (type === 'break') {
-    if (session) return modal.setTitle(`Relief request · ${session.callsign}`.slice(0, 45)).addLabelComponents(stay);
+    if (session) return modal.setTitle(`Relief request · ${session.shortName ?? session.callsign}`.slice(0, 45)).addLabelComponents(stay);
     return modal.setTitle('Relief request').addLabelComponents(
       new LabelBuilder().setLabel('Position you need relief from').setTextInputComponent(shortInput('position', 'e.g. IND_GND', { max: 20 })),
       stay,
@@ -253,23 +259,27 @@ function requestModal(type, { session = null, options = [] } = {}) {
   if (options.length) {
     return modal.setTitle('Staffing request').addLabelComponents(
       new LabelBuilder()
-        .setLabel('Position Requested')
+        .setLabel('Position requested')
         .setStringSelectMenuComponent(
           new StringSelectMenuBuilder()
             .setCustomId('position')
             .setPlaceholder('Pick a position that is not open')
             .setMinValues(1)
             .setMaxValues(1)
-            .addOptions(options.map((p) => ({ label: `${p.callsign} · ${p.radioName ?? p.name ?? p.callsign}`.slice(0, 100), value: p.id }))),
+            .addOptions(options.map((p) => ({ label: (p.shortName ? `${p.shortName} · ${p.callsign}` : p.callsign).slice(0, 100), value: p.id }))),
         ),
       reason,
     );
   }
   return modal.setTitle('Staffing request').addLabelComponents(
-    new LabelBuilder().setLabel('Position Requested').setTextInputComponent(shortInput('position', 'e.g. IND_TWR', { max: 20 })),
+    new LabelBuilder().setLabel('Position requested').setTextInputComponent(shortInput('position', 'e.g. IND_TWR', { max: 20 })),
     reason,
   );
 }
+
+const positionName = (fields) => fields.name ?? fields.position;
+const positionLine = (fields) => (fields.name ? `${fields.name} · \`${fields.position}\`` : `\`${fields.position}\``);
+const zuluTime = (stay, at) => (/^\d{4}$/.test(stay ?? '') ? `${stay}Z${at ? ` (<t:${Math.floor(at / 1000)}:t>)` : ''}` : stay);
 
 const CLAIMED_COLOR = 0x2ecc71;
 const CLOSED_COLOR = 0x95a5a6;
@@ -295,28 +305,28 @@ function requestAlert(alert, { final = false } = {}) {
   if (type === 'signoff') {
     embed
       .setColor(0xf1c40f)
-      .setTitle(`Relief wanted · ${fields.position}`)
+      .setTitle(`Relief wanted · ${positionName(fields)}`)
       .addFields(
         { name: 'Controller', value: fields.controller, inline: true },
-        { name: 'Position', value: fields.position, inline: true },
-        { name: 'Signing off at', value: `${fields.stay}Z`, inline: true },
+        { name: 'Position', value: positionLine(fields), inline: true },
+        { name: 'Signing off at', value: zuluTime(fields.stay, alert.expiresAt), inline: true },
       );
   } else if (type === 'break') {
     embed
       .setColor(0xf1c40f)
-      .setTitle(`Relief requested · ${fields.position}`)
+      .setTitle(`Relief requested · ${positionName(fields)}`)
       .addFields(
         { name: 'Requested by', value: `<@${userId}>`, inline: true },
-        { name: 'Relief needed on', value: fields.position, inline: true },
-        { name: 'Can stay on until', value: /^\d{4}$/.test(fields.stay) ? `${fields.stay}Z` : fields.stay, inline: true },
+        { name: 'Relief needed on', value: positionLine(fields), inline: true },
+        { name: 'Can stay on until', value: zuluTime(fields.stay, alert.expiresAt), inline: true },
       );
   } else {
     embed
       .setColor(0xe67e22)
-      .setTitle(`Staffing requested · ${fields.position}`)
+      .setTitle(`Staffing requested · ${positionName(fields)}`)
       .addFields(
         { name: 'Requested by', value: `<@${userId}>`, inline: true },
-        { name: 'Requested', value: fields.position, inline: true },
+        { name: 'Requested', value: positionLine(fields), inline: true },
       );
     if (fields.reason) embed.addFields({ name: 'Reason', value: fields.reason });
   }
@@ -335,7 +345,7 @@ function requestAlert(alert, { final = false } = {}) {
     .setCustomId('alert:claim')
     .setLabel(status === 'claimed' ? 'Unclaim' : 'Claim')
     .setStyle(status === 'claimed' ? ButtonStyle.Secondary : ButtonStyle.Success);
-  const buttons = type === 'signoff' ? [claim] : [claim, new ButtonBuilder().setCustomId('alert:cancel').setLabel('Cancel').setStyle(ButtonStyle.Danger)];
+  const buttons = userId ? [claim, new ButtonBuilder().setCustomId('alert:cancel').setLabel('Cancel').setStyle(ButtonStyle.Danger)] : [claim];
   const components = live ? [new ActionRowBuilder().addComponents(...buttons)] : [];
   const ids = alert.roleIds;
   return { content: ids.map((id) => `<@&${id}>`).join(' '), embeds: [embed], components, allowedMentions: { roles: ids } };

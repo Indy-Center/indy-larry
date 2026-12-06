@@ -8,6 +8,21 @@ function alertRolesByCode(areas) {
   return byCode;
 }
 
+const CREDENTIAL_NAMES = {
+  'S-GC': 'Simple Ground Control',
+  'A-GC': 'Advanced Ground Control',
+  'S-LC': 'Simple Local Control',
+  'A-LC': 'Advanced Local Control',
+  'T-RC': 'TRACON Radar Control',
+  'E-RC': 'Enroute Radar Control',
+};
+
+function certificationsOf(roles, certRoles) {
+  const held = [...roles];
+  if (certRoles?.size) return held.map((role) => certRoles.get(role.id)).filter(Boolean);
+  return held.map((role) => role.name);
+}
+
 function heldCodes(roleNames, alertRoles) {
   const names = new Set([...roleNames].map((name) => name.trim().toUpperCase()));
   return [...alertRoles.keys()].filter((code) => names.has(code));
@@ -46,7 +61,9 @@ function meetsRequirements(roleNames, requiredCredentials) {
 }
 
 function requirementsText(requiredCredentials) {
-  return (requiredCredentials ?? []).map((row) => (row.anyOf ?? []).join(' or ')).filter(Boolean).join(' and ');
+  const rows = (requiredCredentials ?? []).map((row) => (row.anyOf ?? []).map((code) => `**${code}**`)).filter((row) => row.length);
+  const several = rows.length > 1;
+  return rows.map((row) => (row.length > 1 && several ? `either ${row.join(' or ')}` : row.join(' or '))).join(', and also ');
 }
 
 function isStaffable(position) {
@@ -136,6 +153,10 @@ const MINUTE = 60_000;
 const SAME_SIGNOFF_MS = 10 * MINUTE;
 const SIGNOFF_MEMORY_MS = 60 * MINUTE;
 
+function signoffKey(c) {
+  return `${c.cid}:${c.positionId ?? c.callsign}`;
+}
+
 function signoffsDue(facilities, memory, now, source = 'info') {
   let changed = false;
   for (const [key, at] of Object.entries(memory)) {
@@ -150,15 +171,21 @@ function signoffsDue(facilities, memory, now, source = 'info') {
       if (c.closing?.source !== source || !c.closing.at) continue;
       const at = +c.closing.at;
       if (at <= now) continue;
-      const key = `${c.cid}:${c.positionId}`;
-      const known = memory[key];
+      const known = memory[signoffKey(c)];
       if (known === at) continue;
-      memory[key] = at;
+      if (known === undefined || Math.abs(at - known) > SAME_SIGNOFF_MS) {
+        due.push(c);
+        continue;
+      }
+      memory[signoffKey(c)] = at;
       changed = true;
-      if (known === undefined || Math.abs(at - known) > SAME_SIGNOFF_MS) due.push(c);
     }
   }
   return { due, changed };
+}
+
+function signoffDone(memory, c) {
+  memory[signoffKey(c)] = +c.closing.at;
 }
 
 const HANDOVER_GAP_MS = 5 * MINUTE;
@@ -170,4 +197,4 @@ function bookedAfter(bookings, controller, at) {
   );
 }
 
-module.exports = { MAX_OPTIONS, alertRolesByCode, heldCodes, optInAction, alertRolesFor, meetsRequirements, requirementsText, areaKeyFor, isStaffable, sessionFor, staffingOptions, onlinePositions, sessionPosition, staffingOptionsFor, signoffsDue, bookedAfter };
+module.exports = { MAX_OPTIONS, CREDENTIAL_NAMES, alertRolesByCode, certificationsOf, heldCodes, optInAction, alertRolesFor, meetsRequirements, requirementsText, areaKeyFor, isStaffable, sessionFor, staffingOptions, onlinePositions, sessionPosition, staffingOptionsFor, signoffsDue, signoffDone, bookedAfter };

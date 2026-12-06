@@ -1,4 +1,5 @@
-const LOOKUP_TIMEOUT_MS = 2_000;
+const LOOKUP_TIMEOUT_MS = 1_000;
+const FOUND_TTL_MS = 60 * 60_000;
 const MISS_TTL_MS = 10 * 60_000;
 
 function workerLookup({ workerUrl, secret, fetch = globalThis.fetch, log = console, timeoutMs = LOOKUP_TIMEOUT_MS, now = Date.now }, { ask, answer, pattern, label }) {
@@ -7,7 +8,8 @@ function workerLookup({ workerUrl, secret, fetch = globalThis.fetch, log = conso
   const missed = new Map();
 
   return async (key) => {
-    if (found.has(key)) return found.get(key);
+    const known = found.get(key);
+    if (known && known.until > now()) return known.value;
     if (missed.has(key) && missed.get(key) > now()) return null;
 
     const controller = new AbortController();
@@ -25,7 +27,7 @@ function workerLookup({ workerUrl, secret, fetch = globalThis.fetch, log = conso
       }
       const value = (await res.json())[answer];
       if (typeof value === 'string' && pattern.test(value)) {
-        found.set(key, value);
+        found.set(key, { value, until: now() + FOUND_TTL_MS });
         return value;
       }
       missed.set(key, now() + MISS_TTL_MS);

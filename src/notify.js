@@ -22,12 +22,13 @@ const {
   requestAlert,
   alertStatus,
 } = require('./panels');
-const { alertRolesByCode, heldCodes, optInAction, alertRolesFor, meetsRequirements, requirementsText, areaKeyFor, signoffsDue, bookedAfter, sessionFor, staffingOptionsFor } = require('./credentials');
+const { alertRolesByCode, certificationsOf, heldCodes, optInAction, alertRolesFor, meetsRequirements, requirementsText, areaKeyFor, signoffsDue, signoffDone, bookedAfter, sessionFor, staffingOptionsFor } = require('./credentials');
 const { resolvePosition } = require('./names');
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const SWEEP_MS = 30_000; // expired roles come off within this long
+const HANDOVER_MS = 5 * MINUTE;
 
 // The alert roles, grouped by area. Each area's roles come from its own setting.
 const REQUEST_AREAS = [
@@ -251,6 +252,10 @@ class Notifications {
 
   async openRequest(interaction, type) {
     const session = await this.session(interaction.user.id);
+    if (!session && this.config.cidOf) {
+      const what = type === 'break' ? 'there is nothing to request relief for' : "you can't request staffing";
+      return this.reply(interaction, `You don't appear to be online on a position, so ${what}. If you are online, email the tech team at web@flyindycenter.com.`);
+    }
     const index = this.config.positionIndex?.() ?? null;
     const options = type === 'staffing' && session ? staffingOptionsFor(index, session, this.online()) : [];
     return interaction.showModal(requestModal(type, { session, options }));
@@ -317,7 +322,15 @@ class Notifications {
 
   certifications(member) {
     const roles = member.roles.cache;
-    return { codes: heldCodes(roles.map((role) => role.name), this.alertRoles), roleIds: [...roles.keys()] };
+    return { codes: heldCodes(this.held(member), this.alertRoles), roleIds: [...roles.keys()] };
+  }
+
+  held(member) {
+    return certificationsOf(member.roles.cache.values(), this.config.certRoles);
+  }
+
+  permanent(member, roleId) {
+    return member.roles.cache.has(roleId) && this.state.grants[`${member.id}:${roleId}`]?.duration !== 'temp';
   }
 
   async optIn(interaction) {
@@ -326,20 +339,22 @@ class Notifications {
     const { action, roleIds } = optInAction(codes, held, this.alertRoles);
     if (action === 'none') return this.reply(interaction, "I couldn't find a certification role on you. Ask staff if that's wrong.");
     const names = codes.map((code) => `**${code}**`).join(', ');
+    const all = codes.map((code) => this.alertRoles.get(code));
+    const timed = all.some((roleId) => !this.permanent(member, roleId));
 
-    if (action === 'remove') {
+    if (action === 'remove' && !timed) {
       await member.roles.remove(roleIds, 'Relief notifications: opted out');
       for (const roleId of roleIds) delete this.state.grants[`${member.id}:${roleId}`];
       this.save();
       return this.reply(interaction, `🔕 You'll no longer get ${names} notifications.`);
     }
 
-    await member.roles.add(roleIds, 'Relief notifications: opted in for certifications');
-    for (const roleId of roleIds) {
+    if (action === 'add') await member.roles.add(roleIds, 'Relief notifications: opted in for certifications');
+    for (const roleId of all) {
       this.state.grants[`${member.id}:${roleId}`] = { userId: member.id, roleId, duration: 'perm', hours: null, expiresAt: null };
     }
     this.save();
-    return this.reply(interaction, `🔔 You'll get ${names} notifications. Press **All on / off** again to stop.`);
+    return this.reply(interaction, `🔔 You'll get ${names} notifications until you turn them off. Press **All on / off** again to stop.`);
   }
 
   async chooseRelief(interaction) {
@@ -350,22 +365,23 @@ class Notifications {
   }
 
   async pickCertifications(interaction) {
+    if (!interaction.isModalSubmit()) return this.reply(interaction, 'That menu is out of date. Press **Choose positions** on the panel.');
     const member = interaction.member;
     const { codes, roleIds: held } = this.certifications(member);
-    let picked = [];
+    let picked = null;
     try {
-      picked = interaction.fields.getStringSelectValues('codes') ?? [];
-    } catch {
-      picked = [];
+      picked = interaction.fields.getStringSelectValues('codes');
+    } catch (err) {
+      console.error(`[${new Date().toISOString()}] Could not read the Choose positions form:`, err.message);
     }
+    if (!Array.isArray(picked)) return this.reply(interaction, "I couldn't read your choices, so nothing was changed. Try again in a moment.");
     const wanted = codes.filter((code) => picked.includes(code));
     const add = wanted.map((code) => this.alertRoles.get(code)).filter((roleId) => !held.includes(roleId));
     const remove = codes.filter((code) => !wanted.includes(code)).map((code) => this.alertRoles.get(code)).filter((roleId) => held.includes(roleId));
     if (add.length) await member.roles.add(add, 'Relief notifications: chosen');
     if (remove.length) await member.roles.remove(remove, 'Relief notifications: chosen');
     for (const roleId of remove) delete this.state.grants[`${member.id}:${roleId}`];
-    for (const code of wanted) {
-      const roleId = this.alertRoles.get(code);
+    for (const roleId of add) {
       this.state.grants[`${member.id}:${roleId}`] = { userId: member.id, roleId, duration: 'perm', hours: null, expiresAt: null };
     }
     this.save();
@@ -374,9 +390,10 @@ class Notifications {
   }
 
   async openTemporary(interaction) {
-    const { codes } = this.certifications(interaction.member);
+    const member = interaction.member;
+    const { codes } = this.certifications(member);
     if (!codes.length) return this.reply(interaction, "I couldn't find a certification role on you. Ask staff if that's wrong.");
-    return interaction.showModal(allHoursModal(codes));
+    return interaction.showModal(allHoursModal(codes, codes.filter((code) => !this.permanent(member, this.alertRoles.get(code)))));
   }
 
   async optInTemporary(interaction) {
@@ -455,19 +472,26 @@ class Notifications {
     return area ? area.roles.map((r) => r.roleId) : null;
   }
 
+  shortNameFor({ callsign, positionId, defaultCallsign }) {
+    const index = this.config.positionIndex?.() ?? null;
+    const position = resolvePosition(index, callsign, positionId) ?? resolvePosition(index, defaultCallsign);
+    return position?.shortName || null;
+  }
+
   async postSignoff(leaving, now = Date.now()) {
-    const requested = Object.values(this.state.alerts).some(
-      (a) => a.type === 'break' && a.fields.position.trim().toUpperCase() === leaving.callsign.toUpperCase(),
+    const open = Object.values(this.state.alerts).some(
+      (a) => (a.type === 'break' || a.type === 'signoff') && a.fields.position.trim().toUpperCase() === leaving.callsign.toUpperCase(),
     );
-    const roleIds = requested ? null : this.rolesForPosition({ callsign: leaving.callsign, positionId: leaving.positionId }) ?? this.rolesForPosition({ callsign: leaving.defaultCallsign });
-    if (!roleIds) return false;
+    const roleIds = open ? null : this.rolesForPosition({ callsign: leaving.callsign, positionId: leaving.positionId }) ?? this.rolesForPosition({ callsign: leaving.defaultCallsign });
+    if (!roleIds) return 'skipped';
     const alert = {
       channelId: this.alertChannel.id,
       type: 'signoff',
-      userId: leaving.userId ?? null,
+      source: leaving.source ?? 'booking',
+      userId: leaving.userId ?? (await this.config.discordIdOf?.(leaving.cid).catch(() => null)) ?? null,
       cid: leaving.cid ?? null,
       requires: this.requiresFor(leaving) ?? this.requiresFor({ callsign: leaving.defaultCallsign }),
-      fields: { position: leaving.callsign, controller: leaving.controller, stay: zuluNow(leaving.at) },
+      fields: { position: leaving.callsign, name: leaving.name ?? null, controller: leaving.controller, stay: zuluNow(leaving.at) },
       roleIds,
       createdAt: now,
       expiresAt: leaving.at,
@@ -477,10 +501,10 @@ class Notifications {
     try {
       const msg = await this.alertChannel.send(requestAlert(alert));
       this.state.alerts[msg.id] = alert;
-      return true;
+      return 'posted';
     } catch (err) {
       console.error(`[${new Date().toISOString()}] Could not post the relief notice for ${leaving.callsign}:`, err.message);
-      return false;
+      return typeof err.code === 'number' ? 'skipped' : 'failed';
     }
   }
 
@@ -490,6 +514,8 @@ class Notifications {
       callsign: c.callsign,
       positionId: c.positionId ?? null,
       defaultCallsign: c.defaultCallsign ?? null,
+      name: c.shortName ?? null,
+      source: c.closing.source,
       controller: this.config.showNames === false ? String(c.cid) : c.name || String(c.cid),
       at: +c.closing.at,
     };
@@ -497,50 +523,104 @@ class Notifications {
 
   async askBooking(leaving) {
     const userId = await this.config.discordIdOf?.(leaving.cid).catch(() => null);
-    if (!userId) return;
+    if (!userId) return 'skipped';
     try {
       const user = await this.client.users.fetch(userId);
-      const msg = await user.send(bookingAsk(leaving.callsign, leaving.at));
+      const msg = await user.send(bookingAsk(leaving.name ?? leaving.callsign, leaving.at));
       this.state.asks[msg.id] = { ...leaving, userId };
+      return 'asked';
     } catch (err) {
       console.error(`[${new Date().toISOString()}] Could not ask ${leaving.cid} about ${leaving.callsign}:`, err.message);
+      return typeof err.code === 'number' ? 'skipped' : 'failed';
     }
   }
 
   async answerBooking(interaction, kind) {
-    await interaction.deferUpdate().catch(() => interaction.deferUpdate());
+    await interaction.deferUpdate();
     const done = (content) => interaction.editReply({ content, components: [] });
     const ask = this.state.asks[interaction.message.id];
     if (!ask) return done('This question has expired.');
     delete this.state.asks[interaction.message.id];
     this.save();
-    if (kind !== 'off') return done(`👍 Staying on **${ask.callsign}**. No relief notice sent.`);
-    if (ask.at <= Date.now()) return done(`Your booking on **${ask.callsign}** has already ended, so no relief notice was sent.`);
-    const posted = await this.postSignoff(ask);
+    const position = `**${ask.name ?? ask.callsign}**`;
+    if (kind !== 'off') return done(`👍 Staying on ${position}. No relief notice sent.`);
+    if (ask.at <= Date.now()) return done(`Your booking on ${position} has already ended, so no relief notice was sent.`);
+    const result = await this.postSignoff(ask);
     this.save();
-    return done(posted ? `📣 Relief notice for **${ask.callsign}** posted in <#${this.alertChannel.id}>.` : `No relief notice was sent for **${ask.callsign}**: a request is already open for it, or nobody is set up to be notified.`);
+    if (result === 'posted') return done(`📣 Relief notice for ${position} posted in <#${this.alertChannel.id}>.`);
+    if (result === 'failed') return done(`I couldn't post the relief notice for ${position}. Use **Request relief** in <#${this.channel.id}>.`);
+    return done(`No relief notice was sent for ${position}: a request is already open for it, or nobody is set up to be notified.`);
   }
 
-  async reliefCheck(facilities, bookings = [], now = Date.now()) {
+  async editAlert(messageId, alert, shown = alert) {
+    try {
+      const channel = await this.client.channels.fetch(alert.channelId);
+      const msg = await channel.messages.fetch(messageId);
+      await msg.edit(requestAlert(shown));
+    } catch (err) {
+      console.error(`[${new Date().toISOString()}] Could not update alert ${messageId}:`, err.message);
+    }
+  }
+
+  async followSignoffs(facilities, now) {
+    let changed = false;
+    for (const [messageId, alert] of Object.entries(this.state.alerts)) {
+      if (alert.type !== 'signoff' || alert.source !== 'info') continue;
+      const c = sessionFor(alert.cid, facilities);
+      if (!c || c.callsign !== alert.fields.position) continue;
+      const at = c.closing?.source === 'info' && c.closing.at ? +c.closing.at : null;
+      if (at === alert.expiresAt || alert.expiresAt - now <= MINUTE) continue;
+      changed = true;
+      if (at && at > now) {
+        Object.assign(alert, { expiresAt: at, fields: { ...alert.fields, stay: zuluNow(at) } });
+        await this.editAlert(messageId, alert);
+        continue;
+      }
+      delete this.state.alerts[messageId];
+      await this.editAlert(messageId, alert, { ...alert, status: 'cancelled' });
+      if (alert.claimedBy) await this.dm(alert.claimedBy, `**${alert.fields.name ?? alert.fields.position}** no longer needs relief: the controller is staying on.`);
+    }
+    return changed;
+  }
+
+  reliefCheck(facilities, bookings = [], now = Date.now()) {
     this.facilities = facilities;
-    if (!this.alertChannel || !this.alertRoles.size) return;
+    if (!this.alertChannel || !this.alertRoles.size || this.checking) return Promise.resolve();
+    this.checking = true;
+    return this.checkRelief(facilities, bookings, now).finally(() => {
+      this.checking = false;
+    });
+  }
+
+  async checkRelief(facilities, bookings, now) {
     let changed = false;
     for (const [messageId, ask] of Object.entries(this.state.asks)) {
       if (ask.at + HOUR > now) continue;
       delete this.state.asks[messageId];
       changed = true;
     }
+    if (await this.followSignoffs(facilities, now)) changed = true;
+
     const announced = signoffsDue(facilities, this.state.signoffs, now);
     for (const c of announced.due) {
-      if (bookedAfter(bookings, c, +c.closing.at)) continue;
-      await this.postSignoff(this.leaving(c), now);
+      const result = bookedAfter(bookings, c, +c.closing.at) ? 'skipped' : await this.postSignoff(this.leaving(c), now);
+      if (result !== 'failed') signoffDone(this.state.signoffs, c);
     }
     const booked = signoffsDue(facilities, this.state.bookingEnds, now, 'booking');
     for (const c of booked.due) {
-      if (bookedAfter(bookings, c, +c.closing.at)) continue;
-      await this.askBooking(this.leaving(c));
+      const result = await this.bookingEnding(c, bookings, now);
+      if (result !== 'failed') signoffDone(this.state.bookingEnds, c);
     }
     if (changed || announced.changed || booked.changed || announced.due.length || booked.due.length) this.save();
+  }
+
+  bookingEnding(c, bookings, now) {
+    const at = +c.closing.at;
+    if (bookedAfter(bookings, c, at)) return 'skipped';
+    const said = c.announcedEnd ? +c.announcedEnd : null;
+    if (said && said - at > HANDOVER_MS) return 'skipped';
+    if (said && Math.abs(said - at) <= HANDOVER_MS) return this.postSignoff(this.leaving(c), now);
+    return this.askBooking(this.leaving(c));
   }
 
   async submitRequest(interaction, type, fromSession = false) {
@@ -553,26 +633,30 @@ class Notifications {
     }
 
     let position;
+    let name = null;
     let found = null;
     let requires = null;
     if (fromSession && type === 'break') {
       const session = await this.session(interaction.user.id);
       if (!session) return this.reply(interaction, "I can't see you online any more. Press Request relief again to enter the position yourself.");
       position = session.callsign;
+      name = session.shortName ?? this.shortNameFor(session);
       found = this.rolesForPosition({ callsign: session.callsign, positionId: session.positionId }) ?? this.rolesForPosition({ callsign: session.defaultCallsign });
       requires = this.requiresFor(session) ?? this.requiresFor({ callsign: session.defaultCallsign });
     } else if (fromSession) {
       const picked = this.config.positionIndex?.()?.byId.get(f.getStringSelectValues('position')[0]);
       if (!picked) return this.reply(interaction, 'That position is no longer listed. Press Request staffing again.');
       position = picked.callsign;
+      name = picked.shortName || null;
       found = alertRolesFor(picked.requiredCredentials, this.alertRoles);
       requires = picked.requiredCredentials ?? null;
     } else {
       position = f.getTextInputValue('position').trim().toUpperCase();
+      name = this.shortNameFor({ callsign: position });
       found = this.rolesForPosition({ callsign: position });
       requires = this.requiresFor({ callsign: position });
     }
-    const fields = type === 'break' ? { position, stay: f.getTextInputValue('stay') } : { position, reason: f.getTextInputValue('reason') };
+    const fields = type === 'break' ? { position, name, stay: f.getTextInputValue('stay') } : { position, name, reason: f.getTextInputValue('reason') };
     const roleIds = found ?? this.fallbackRoles(position);
     if (!roleIds) return this.reply(interaction, `I couldn't find **${position}** in the position list. Check the callsign and try again.`);
 
@@ -618,7 +702,7 @@ class Notifications {
 
     const unclaim = alert.status === 'claimed';
     if (!unclaim && !this.qualified(interaction.member, alert)) {
-      return this.reply(interaction, `You need ${this.needs(alert)} to claim **${alert.fields.position}**.`);
+      return this.reply(interaction, `To claim **${alert.fields.name ?? alert.fields.position}** you need ${this.needs(alert)}.`);
     }
     if (unclaim) Object.assign(alert, { status: 'open', claimedBy: null });
     else Object.assign(alert, { status: 'claimed', claimedBy: userId });
@@ -628,7 +712,7 @@ class Notifications {
   }
 
   qualified(member, alert) {
-    const names = member.roles.cache.map((role) => role.name);
+    const names = this.held(member);
     if (alert.requires?.length) return meetsRequirements(names, alert.requires);
     const codes = alert.roleIds.map((id) => this.roleLabels.get(id)).filter(Boolean);
     return !codes.length || codes.some((code) => meetsRequirements(names, [{ anyOf: [code] }]));
@@ -636,7 +720,7 @@ class Notifications {
 
   needs(alert) {
     if (alert.requires?.length) return requirementsText(alert.requires);
-    return alert.roleIds.map((id) => this.roleLabels.get(id)).filter(Boolean).join(' or ');
+    return alert.roleIds.map((id) => this.roleLabels.get(id)).filter(Boolean).map((code) => `**${code}**`).join(' or ');
   }
 
   async tellClaim(alert, claimerId, unclaimed) {
@@ -659,7 +743,7 @@ class Notifications {
   async cancelAlert(interaction) {
     const alert = await this.alertFor(interaction);
     if (!alert) return;
-    if (alert.userId !== interaction.user.id) return this.reply(interaction, `Only <@${alert.userId}> can cancel this.`);
+    if (alert.userId !== interaction.user.id) return this.reply(interaction, alert.userId ? `Only <@${alert.userId}> can cancel this.` : 'Only the controller can cancel this.');
     delete this.state.alerts[interaction.message.id];
     this.save();
     return interaction.update(requestAlert({ ...alert, status: 'cancelled' }));

@@ -41,6 +41,7 @@ const notifyConfig = {
   alertChannelId: process.env.ALERT_CHANNEL_ID || process.env.PANEL_CHANNEL_ID,
   positions: parseRoles(process.env.RELIEF_ROLES),
   areas: parseAreas(process.env),
+  certRoles: new Map(parseRoles(process.env.CERTIFICATION_ROLES, 'CERTIFICATION_ROLES').map((r) => [r.roleId, r.label.toUpperCase()])),
   ironMicRoleId: process.env.IRON_MIC_ROLE_ID,
   helpRoleId: process.env.HELP_ROLE_ID,
   expireMinutes: Math.max(0, Number(process.env.REQUEST_EXPIRE_MINUTES || 60) || 0),
@@ -417,7 +418,7 @@ async function refresh() {
     applyNames(await getNames(), facilities, bookings);
     const entries = board.update(facilities, bookings, new Date(), facilityTree);
     latestFacilities = facilities;
-    await notifications?.reliefCheck(facilities, bookings).catch((err) => console.error(`[${new Date().toISOString()}] Relief notices failed:`, err.message));
+    notifications?.reliefCheck(facilities, bookings).catch((err) => console.error(`[${new Date().toISOString()}] Relief notices failed:`, err.message));
 
     // Order matters: messages are posted in this order. Aircraft on frequency goes above the positions.
     const traffic = new Map();

@@ -74,3 +74,16 @@ test('discordLookup answers null for a CID with no Discord account', async () =>
   const lookup = discordLookup({ workerUrl: 'https://larry.example', secret: 's', log: quiet, fetch: async () => answer({ discordId: null }) });
   assert.equal(await lookup('1234567'), null);
 });
+
+test('a found CID is asked for again after an hour', async () => {
+  let clock = 0;
+  let calls = 0;
+  const lookup = cidLookup({ workerUrl: 'https://larry.example', secret: 's', log: quiet, now: () => clock, fetch: async () => (calls++, answer({ cid: '1234567' })) });
+  await lookup('1');
+  clock = 59 * 60_000;
+  await lookup('1');
+  assert.equal(calls, 1);
+  clock = 61 * 60_000;
+  assert.equal(await lookup('1'), '1234567');
+  assert.equal(calls, 2);
+});

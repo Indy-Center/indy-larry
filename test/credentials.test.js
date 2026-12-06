@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { buildNameIndex, resolvePosition } = require('../src/names');
-const { MAX_OPTIONS, alertRolesByCode, heldCodes, optInAction, alertRolesFor, meetsRequirements, requirementsText, areaKeyFor, isStaffable, sessionFor, staffingOptions, onlinePositions, staffingOptionsFor, signoffsDue, bookedAfter } = require('../src/credentials');
+const { MAX_OPTIONS, alertRolesByCode, heldCodes, optInAction, alertRolesFor, meetsRequirements, requirementsText, areaKeyFor, isStaffable, sessionFor, staffingOptions, onlinePositions, staffingOptionsFor, signoffsDue, signoffDone, bookedAfter, certificationsOf } = require('../src/credentials');
 
 const role = (label, roleId) => ({ label, roleId });
 const areas = [
@@ -125,8 +125,19 @@ test('signoffsDue announces an "Online until" sign-off once', () => {
   const memory = {};
   const facilities = [{ controllers: [closingAt('1', 'p1', 15), { cid: '2', positionId: 'p2', closing: null }] }];
   assert.deepEqual(signoffsDue(facilities, memory, NOW).due.map((c) => c.cid), ['1']);
+  assert.deepEqual(memory, {});
+  assert.deepEqual(signoffsDue(facilities, memory, NOW).due.map((c) => c.cid), ['1']);
+  signoffDone(memory, facilities[0].controllers[0]);
   assert.deepEqual(memory, { '1:p1': NOW + 15 * MIN });
   assert.deepEqual(signoffsDue(facilities, memory, NOW + MIN), { due: [], changed: false });
+});
+
+test('a sign-off with no vNAS position id is remembered by its callsign', () => {
+  const memory = {};
+  const c = { cid: '1', callsign: 'IND_GND', closing: { at: new Date(NOW + 15 * MIN), source: 'info' } };
+  signoffDone(memory, c);
+  assert.deepEqual(memory, { '1:IND_GND': NOW + 15 * MIN });
+  assert.deepEqual(signoffsDue([{ controllers: [c] }], memory, NOW).due, []);
 });
 
 test('signoffsDue leaves out closings from a booking, with no time, or already past', () => {
@@ -136,8 +147,9 @@ test('signoffsDue leaves out closings from a booking, with no time, or already p
 
 test('signoffsDue follows a time that drifts, and announces a new time', () => {
   const memory = {};
-  signoffsDue([{ controllers: [closingAt('1', 'p1', 15)] }], memory, NOW);
-  assert.deepEqual(signoffsDue([{ controllers: [closingAt('1', 'p1', 15.5)] }], memory, NOW).due, []);
+  signoffDone(memory, closingAt('1', 'p1', 15));
+  assert.deepEqual(signoffsDue([{ controllers: [closingAt('1', 'p1', 15.5)] }], memory, NOW), { due: [], changed: true });
+  assert.deepEqual(memory, { '1:p1': NOW + 15.5 * MIN });
   assert.equal(signoffsDue([{ controllers: [closingAt('1', 'p1', 45)] }], memory, NOW).due.length, 1);
 });
 
@@ -177,6 +189,7 @@ test('signoffsDue can pick the closings that come from a booking instead', () =>
   const memory = {};
   const facilities = [{ controllers: [closingAt('1', 'p1', 15, 'booking'), closingAt('2', 'p2', 10)] }];
   assert.deepEqual(signoffsDue(facilities, memory, NOW, 'booking').due.map((c) => c.cid), ['1']);
+  signoffDone(memory, facilities[0].controllers[0]);
   assert.deepEqual(memory, { '1:p1': NOW + 15 * MIN });
   assert.deepEqual(signoffsDue(facilities, memory, NOW + MIN, 'booking'), { due: [], changed: false });
 });
@@ -202,6 +215,14 @@ test('meetsRequirements needs one role from every row of the position', () => {
   assert.equal(meetsRequirements(['a-gc'], [{ anyOf: ['S-GC', 'A-GC'] }]), true);
   assert.equal(meetsRequirements(['S-LC'], [{ anyOf: ['S-GC', 'A-GC'] }]), false);
   assert.equal(meetsRequirements([], []), true);
-  assert.equal(requirementsText(center), 'E-RC and T2-CTR');
-  assert.equal(requirementsText([{ anyOf: ['S-GC', 'A-GC'] }]), 'S-GC or A-GC');
+  assert.equal(requirementsText(center), '**E-RC**, and also **T2-CTR**');
+  assert.equal(requirementsText([{ anyOf: ['S-GC', 'A-GC'] }]), '**S-GC** or **A-GC**');
+  assert.equal(requirementsText([{ anyOf: ['S-GC', 'A-GC'] }, { anyOf: ['S-LC'] }]), 'either **S-GC** or **A-GC**, and also **S-LC**');
+});
+
+test('certificationsOf reads certifications by role name, or by role ID when CERTIFICATION_ROLES is set', () => {
+  const roles = [{ id: '10', name: 'S-GC' }, { id: '11', name: 'Tower Rated' }, { id: '12', name: 'Member' }];
+  assert.deepEqual(certificationsOf(roles, new Map()), ['S-GC', 'Tower Rated', 'Member']);
+  assert.deepEqual(certificationsOf(roles, new Map([['11', 'S-LC'], ['99', 'E-RC']])), ['S-LC']);
+  assert.deepEqual(heldCodes(certificationsOf(roles, new Map([['11', 'S-LC']])), alertRoles), ['S-LC']);
 });

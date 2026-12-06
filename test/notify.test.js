@@ -81,12 +81,14 @@ test('a request from someone online takes the position from their session or a l
   const brk = requestModal('break', { session }).toJSON();
   assert.equal(brk.custom_id, 'request:modal:break:s');
   assert.equal(brk.title, 'Relief request · IND_GND');
+  assert.equal(requestModal('break', { session: { callsign: 'IND_1_GND', shortName: 'IND GC' } }).toJSON().title, 'Relief request · IND GC');
   assert.deepEqual(ids(brk), ['stay']);
-  const options = [{ id: 'p2', callsign: 'IND_E_APP', radioName: 'Indianapolis Approach' }, { id: 'p3', callsign: 'IND_83_CTR' }];
+  const options = [{ id: 'p2', callsign: 'IND_83_CTR', shortName: 'FLM 83', radioName: 'Indy Center' }, { id: 'p3', callsign: 'IND_E_APP' }];
   const staffing = requestModal('staffing', { session, options }).toJSON();
   assert.equal(staffing.custom_id, 'request:modal:staffing:s');
   assert.deepEqual(ids(staffing), ['position', 'reason']);
-  assert.deepEqual(staffing.components[0].component.options.map((o) => [o.label, o.value]), [['IND_E_APP · Indianapolis Approach', 'p2'], ['IND_83_CTR · IND_83_CTR', 'p3']]);
+  assert.deepEqual(staffing.components[0].component.options.map((o) => [o.label, o.value]), [['FLM 83 · IND_83_CTR', 'p2'], ['IND_E_APP', 'p3']]);
+  assert.equal(staffing.components[0].label, 'Position requested');
   assert.equal(requestModal('staffing', { session, options: [] }).toJSON().custom_id, 'request:modal:staffing');
 });
 
@@ -98,6 +100,8 @@ test('the relief panel offers Opt in and Temporary when there are alert roles', 
   const picker = choose.components[0].component;
   assert.deepEqual([picker.custom_id, picker.required, picker.min_values, picker.max_values], ['codes', false, 0, 3]);
   assert.deepEqual(picker.options.map((o) => [o.value, Boolean(o.default)]), [['S-GC', false], ['A-GC', true], ['S-LC', false]]);
+  assert.deepEqual(picker.options.map((o) => o.description), ['Simple Ground Control', 'Advanced Ground Control', 'Simple Local Control']);
+  assert.equal(choose.components[0].label, 'Notify me for these certifications');
   assert.deepEqual(rows.slice(1).map((r) => r.components[0].placeholder), positions.map((p) => p.label));
   const alone = reliefPanel([], { optIn: true }).toJSON();
   assert.equal(alone.components.filter((c) => c.type === 1).length, 1);
@@ -107,6 +111,8 @@ test('the relief panel offers Opt in and Temporary when there are alert roles', 
   assert.deepEqual(hours.components.map((c) => c.component.custom_id), ['hours', 'codes']);
   assert.deepEqual(hours.components[1].component.options.map((o) => [o.value, o.default]), [['S-GC', true], ['A-GC', true]]);
   assert.deepEqual([hours.components[1].component.min_values, hours.components[1].component.max_values], [1, 2]);
+  const some = allHoursModal(['S-GC', 'A-GC'], ['A-GC']).toJSON();
+  assert.deepEqual(some.components[1].component.options.map((o) => [o.value, Boolean(o.default)]), [['S-GC', false], ['A-GC', true]]);
 });
 
 test('Zulu times: HHMM only, next occurrence, shown in the break form', () => {
@@ -172,12 +178,16 @@ test('cancelled and expired alerts are grey with no buttons', () => {
   }
 });
 
-test("a sign-off alert is Larry's own: no requester, and Claim only", () => {
-  const alert = requestAlert(record({ type: 'signoff', area: null, userId: null, fields: { position: 'IND_E_APP', controller: 'Jane Doe', stay: '0200' } }));
-  const embed = alert.embeds[0].toJSON();
+test('a sign-off alert names the position the way controllers do, and only a known controller can cancel it', () => {
+  const signoff = (over) => requestAlert(record({ type: 'signoff', area: null, userId: null, fields: { position: 'IND_E_APP', controller: 'Jane Doe', stay: '0200' }, ...over }));
+  const embed = signoff().embeds[0].toJSON();
   assert.equal(embed.title, 'Relief wanted · IND_E_APP');
-  assert.deepEqual(embed.fields.map((f) => f.value), ['Jane Doe', 'IND_E_APP', '0200Z']);
-  assert.deepEqual(buttons(alert), [['alert:claim', 'Claim']]);
+  assert.deepEqual(embed.fields.map((f) => f.value), ['Jane Doe', '`IND_E_APP`', '0200Z (<t:4600:t>)']);
+  assert.deepEqual(buttons(signoff()), [['alert:claim', 'Claim']]);
+  assert.deepEqual(buttons(signoff({ userId: '42' })), [['alert:claim', 'Claim'], ['alert:cancel', 'Cancel']]);
+  const named = signoff({ fields: { position: 'IND_83_CTR', name: 'FLM 83', controller: 'Jane Doe', stay: '0200' } }).embeds[0].toJSON();
+  assert.equal(named.title, 'Relief wanted · FLM 83');
+  assert.equal(named.fields[1].value, 'FLM 83 · `IND_83_CTR`');
 });
 
 test('alertStatus expires only open alerts past their time', () => {
@@ -209,6 +219,7 @@ test('claim messages tell both people who has what, and the requester when it is
   assert.deepEqual(claimMessages(relief, '2', '1', true), { requester: '<@2> is no longer taking your position **IND_GND** for **0300Z**. It is open again.', claimer: null });
   const staffing = { type: 'staffing', fields: { position: 'IND_E_TWR', reason: '' } };
   assert.deepEqual(claimMessages(staffing, '2', '1'), { requester: '<@2> claimed your staffing request for **IND_E_TWR**.', claimer: 'You claimed the staffing request for **IND_E_TWR** from <@1>.' });
+  assert.equal(claimMessages({ type: 'break', fields: { position: 'IND_83_CTR', name: 'FLM 83', stay: '0300' } }, '2', '1').requester, '<@2> claimed your position **FLM 83** for **0300Z**.');
   const signoff = { type: 'signoff', fields: { position: 'CVG_W_APP', controller: 'Mike Bradley', stay: '0300' } };
   assert.equal(claimMessages(signoff, '2', null).claimer, 'You claimed **CVG_W_APP** for **0300Z** from Mike Bradley.');
 });

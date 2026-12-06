@@ -247,6 +247,21 @@ test('a booked position shows Booked until the end of its continuous bookings, o
   assert.doesNotMatch(line('2026-12-03T22:40:00Z'), /Booked until/);
 });
 
+test('a running booking comes before the remarks: an earlier "Online until" does not mark the controller closing', () => {
+  const booking = (end) => [{
+    key: 'ZID:IND', facilityName: 'IND ATCT/TRACON', positionType: 'Tracon', callsign: 'IND_DEL', cid: '1', type: 'booking',
+    start: new Date('2026-12-03T23:00Z'), end: new Date(end),
+  }];
+  const closing = (bookings, now) => {
+    const feed = { controllers: [controller('1', 'IND_DEL', 'Delivery', { info: 'Online until 9pm ET (0200z)' })] };
+    return new StatusBoard().update(groupByFacility(feed), bookings, new Date(now))[0].facility.controllers[0].closing;
+  };
+  assert.equal(closing(booking('2026-12-04T04:00Z'), '2026-12-04T01:50:00Z'), null);
+  assert.deepEqual(closing(booking('2026-12-04T04:00Z'), '2026-12-04T03:50:00Z'), { at: new Date('2026-12-04T04:00Z'), source: 'booking' });
+  assert.deepEqual(closing([], '2026-12-04T01:50:00Z'), { at: new Date('2026-12-04T02:00Z'), source: 'info' });
+  assert.deepEqual(closing(booking('2026-12-04T01:00Z'), '2026-12-04T01:50:00Z'), { at: new Date('2026-12-04T02:00Z'), source: 'info' });
+});
+
 test('after the booking ends, the remarks show again, or nothing without any', () => {
   const { statusEmbed } = require('../src/embeds');
   const bookings = [{

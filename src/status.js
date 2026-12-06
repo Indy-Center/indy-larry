@@ -102,12 +102,12 @@ class StatusBoard {
 
   /** Returns { at: Date|null, source: 'info'|'booking' } if this controller is closing soon, else null. */
   controllerClosing(c, key, bookings, now) {
+    // While the booking runs it is what counts. Once it has ended, it says nothing more: the remarks (if any) take over, or no line at all.
+    const end = currentBookingEnd(bookings, key, c.cid, now);
+    if (end && end > now) return end - now <= this.closingMs ? { at: end, source: 'booking' } : null;
+
     const announced = parseClosing(c.info, now);
     if (announced && (!announced.at || announced.at - now <= this.closingMs)) return { ...announced, source: 'info' };
-
-    // Once the booking has ended, it says nothing more: the remarks (if any) take over, or no line at all.
-    const end = currentBookingEnd(bookings, key, c.cid, now);
-    if (end && end > now && end - now <= this.closingMs) return { at: end, source: 'booking' };
     return null;
   }
 
