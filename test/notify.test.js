@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { parseRoles, parseAreas, reliefAction, expiredGrants, isPanelMessage } = require('../src/notify');
-const { reliefPanel, hoursModal, allHoursModal, bookingAsk, claimMessages, choicePicker, parseHours, parseZulu, zuluNow,requestPanel, ironMicPanel, requestModal, requestAlert, alertStatus } = require('../src/panels');
+const { reliefPanel, hoursModal, allHoursModal, bookingAsk, claimMessages, choiceModal, parseHours, parseZulu, zuluNow,requestPanel, ironMicPanel, requestModal, requestAlert, alertStatus } = require('../src/panels');
 
 const positions = parseRoles('S Ground:1, A Ground:2, S Local:3, A Local:4, T Radar:5, E Radar:6');
 const areas = parseAreas({ CAB_ROLES: 'S-GC:1,A-GC:2,S-LC:3,A-LC:4', TRACON_ROLES: 'T-RC:5', ENROUTE_ROLES: 'E-RC:6' });
@@ -93,8 +93,10 @@ test('a request from someone online takes the position from their session or a l
 test('the relief panel offers Opt in and Temporary when there are alert roles', () => {
   const rows = reliefPanel(positions, { optIn: true }).toJSON().components.filter((c) => c.type === 1);
   assert.deepEqual(rows[0].components.map((c) => c.custom_id), ['relief:optin', 'relief:choose', 'relief:temp']);
-  const picker = choicePicker(['S-GC', 'A-GC', 'S-LC'], ['A-GC']).toJSON().components[0];
-  assert.deepEqual([picker.custom_id, picker.min_values, picker.max_values], ['relief:pick', 0, 3]);
+  const choose = choiceModal(['S-GC', 'A-GC', 'S-LC'], ['A-GC']).toJSON();
+  assert.equal(choose.custom_id, 'relief:pick');
+  const picker = choose.components[0].component;
+  assert.deepEqual([picker.custom_id, picker.required, picker.min_values, picker.max_values], ['codes', false, 0, 3]);
   assert.deepEqual(picker.options.map((o) => [o.value, Boolean(o.default)]), [['S-GC', false], ['A-GC', true], ['S-LC', false]]);
   assert.deepEqual(rows.slice(1).map((r) => r.components[0].placeholder), positions.map((p) => p.label));
   const alone = reliefPanel([], { optIn: true }).toJSON();

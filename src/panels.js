@@ -39,13 +39,14 @@ function reliefPanel(positions, { optIn = false } = {}) {
   if (optIn) {
     panel
       .addTextDisplayComponents(
-        text('Press **Opt in / out** to be notified when controllers request relief or additional staffing on any position you are certified for, or **Choose** to pick which ones.'),
-        text(`-# Press Opt in / out again to stop. Temporary lets you pick too, for ${MIN_HOURS}–${MAX_HOURS} hours.`),
+        text('Get notified when controllers request relief or additional staffing.'),
+        text('**All on / off** turns on every position you are certified for, and off again on a second press.\n**Choose positions** lets you pick only some of them.'),
+        text(`-# Temporary lets you pick too, for ${MIN_HOURS}–${MAX_HOURS} hours.`),
       )
       .addActionRowComponents(
         new ActionRowBuilder().addComponents(
-          new ButtonBuilder().setCustomId('relief:optin').setLabel('Opt in / out').setEmoji('🔔').setStyle(ButtonStyle.Primary),
-          new ButtonBuilder().setCustomId('relief:choose').setLabel('Choose').setEmoji('☑️').setStyle(ButtonStyle.Secondary),
+          new ButtonBuilder().setCustomId('relief:optin').setLabel('All on / off').setEmoji('🔔').setStyle(ButtonStyle.Primary),
+          new ButtonBuilder().setCustomId('relief:choose').setLabel('Choose positions').setEmoji('☑️').setStyle(ButtonStyle.Secondary),
           new ButtonBuilder().setCustomId('relief:temp').setLabel('Temporary').setEmoji('⏱️').setStyle(ButtonStyle.Secondary),
         ),
       );
@@ -76,16 +77,25 @@ function hoursModal(position) {
     .addLabelComponents(hoursInput());
 }
 
-function choicePicker(codes, chosen) {
+function choiceModal(codes, chosen) {
   const picked = new Set(chosen);
-  return new ActionRowBuilder().addComponents(
-    new StringSelectMenuBuilder()
-      .setCustomId('relief:pick')
-      .setPlaceholder('Pick notifications')
-      .setMinValues(0)
-      .setMaxValues(codes.length)
-      .addOptions(codes.map((code) => ({ label: code, value: code, default: picked.has(code) }))),
-  );
+  return new ModalBuilder()
+    .setCustomId('relief:pick')
+    .setTitle('Choose positions')
+    .addLabelComponents(
+      new LabelBuilder()
+        .setLabel('Which positions?')
+        .setDescription('Untick them all to stop every notification.')
+        .setStringSelectMenuComponent(
+          new StringSelectMenuBuilder()
+            .setCustomId('codes')
+            .setPlaceholder('None')
+            .setRequired(false)
+            .setMinValues(0)
+            .setMaxValues(codes.length)
+            .addOptions(codes.map((code) => ({ label: code, value: code, default: picked.has(code) }))),
+        ),
+    );
 }
 
 function bookingAsk(callsign, at) {
@@ -120,7 +130,7 @@ function allHoursModal(codes = []) {
   if (!codes.length) return modal;
   return modal.addLabelComponents(
     new LabelBuilder()
-      .setLabel('Which notifications?')
+      .setLabel('Which positions?')
       .setStringSelectMenuComponent(
         new StringSelectMenuBuilder()
           .setCustomId('codes')
@@ -339,7 +349,7 @@ module.exports = {
   allHoursModal,
   bookingAsk,
   claimMessages,
-  choicePicker,
+  choiceModal,
   parseHours,
   parseZulu,
   zuluNow,

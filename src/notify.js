@@ -10,7 +10,7 @@ const {
   allHoursModal,
   bookingAsk,
   claimMessages,
-  choicePicker,
+  choiceModal,
   parseHours,
   parseZulu,
   zuluNow,
@@ -339,24 +339,26 @@ class Notifications {
       this.state.grants[`${member.id}:${roleId}`] = { userId: member.id, roleId, duration: 'perm', hours: null, expiresAt: null };
     }
     this.save();
-    return this.reply(interaction, `🔔 You'll get ${names} notifications. Press **Opt in / out** again to stop.`);
+    return this.reply(interaction, `🔔 You'll get ${names} notifications. Press **All on / off** again to stop.`);
   }
 
   async chooseRelief(interaction) {
     const { codes, roleIds: held } = this.certifications(interaction.member);
     if (!codes.length) return this.reply(interaction, "I couldn't find a certification role on you. Ask staff if that's wrong.");
     const chosen = codes.filter((code) => held.includes(this.alertRoles.get(code)));
-    return interaction.reply({
-      content: 'Tick the notifications you want, then click outside the list to save.',
-      components: [choicePicker(codes, chosen)],
-      flags: MessageFlags.Ephemeral,
-    });
+    return interaction.showModal(choiceModal(codes, chosen));
   }
 
   async pickCertifications(interaction) {
     const member = interaction.member;
     const { codes, roleIds: held } = this.certifications(member);
-    const wanted = codes.filter((code) => interaction.values.includes(code));
+    let picked = [];
+    try {
+      picked = interaction.fields.getStringSelectValues('codes') ?? [];
+    } catch {
+      picked = [];
+    }
+    const wanted = codes.filter((code) => picked.includes(code));
     const add = wanted.map((code) => this.alertRoles.get(code)).filter((roleId) => !held.includes(roleId));
     const remove = codes.filter((code) => !wanted.includes(code)).map((code) => this.alertRoles.get(code)).filter((roleId) => held.includes(roleId));
     if (add.length) await member.roles.add(add, 'Relief notifications: chosen');
@@ -368,7 +370,7 @@ class Notifications {
     }
     this.save();
     const names = wanted.map((code) => `**${code}**`).join(', ');
-    return interaction.update({ content: wanted.length ? `🔔 You'll get ${names} notifications.` : "🔕 You'll no longer get relief notifications.", components: [] });
+    return this.reply(interaction, wanted.length ? `🔔 You'll get ${names} notifications.` : "🔕 You'll no longer get relief notifications.");
   }
 
   async openTemporary(interaction) {
