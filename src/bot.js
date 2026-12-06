@@ -18,6 +18,7 @@ const { saveStateFile } = require('./stateFile');
 const { memberJoinHandler } = require('./botEvents');
 const { startPositionGroupList } = require('./positionGroupList');
 const { positionSessionPoster } = require('./positionSessions');
+const { feedWatch, watchedFeed, feedNotifier } = require('./feedWatch');
 
 const config = {
   token: process.env.DISCORD_TOKEN,
@@ -137,7 +138,11 @@ let positionGroupList = null;
 // Who is on which position group, from each feed; posted to the Worker when it changes.
 const positionSessions = workerEvents ? positionSessionPoster(workerEvents) : null;
 // The controller feed, read with its ETag: a 304 gives back the last feed.
-const fetchFeed = feedReader();
+// With a Worker to tell, failed reads are timed: 5 minutes sends `down`, 15 an empty session list, a good read `up`.
+// While the feed is down refresh() stops at the read, so the session list isn't touched until it is back.
+const fetchFeed = workerEvents
+  ? watchedFeed(feedReader(), feedWatch({ notify: feedNotifier(workerEvents), clearSessions: () => positionSessions.post([]) }))
+  : feedReader();
 
 const client = new Client({ intents: [GatewayIntentBits.Guilds, ...(workerEvents ? [GatewayIntentBits.GuildMembers] : [])] });
 if (workerEvents) client.on(Events.GuildMemberAdd, memberJoinHandler(workerEvents));

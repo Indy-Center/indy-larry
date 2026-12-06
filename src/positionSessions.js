@@ -26,7 +26,7 @@ function positionSessions(feed, tagByPositionId) {
 /**
  * Posts the session list to the Worker when it differs from the last one it took (always, the first
  * time). A post that fails is logged and left unrecorded, so the next call sends it again. Posts go
- * one at a time, in order. Never throws.
+ * one at a time, in order. Never throws; `post` resolves true once the Worker has the list (or already had it).
  *
  * `post(sessions)` is the one place a list is sent; `update(feed, tagByPositionId)` works the list out
  * of a feed and posts it, and posts nothing while `tagByPositionId` is missing (before the first daily
@@ -38,10 +38,11 @@ function positionSessionPoster({ workerUrl, secret, fetch, log = console, timeou
 
   const send = async (sessions) => {
     const body = JSON.stringify(sessions);
-    if (body === lastPosted) return;
+    if (body === lastPosted) return true;
     const failure = await postBotEvent({ type: 'position-sessions', sessions }, { workerUrl, secret, fetch, timeoutMs });
     if (failure) log.error(`Position sessions not sent: ${failure}; sent again on the next poll.`);
     else lastPosted = body;
+    return !failure;
   };
 
   const post = (sessions) => (queue = queue.then(() => send(sessions)));
