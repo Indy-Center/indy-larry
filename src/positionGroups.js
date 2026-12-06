@@ -8,9 +8,11 @@ const HOME_ARTCC_ID = 'ZID';
 
 const GUARD_HZ = 121_500_000;
 
-// Inside a facility, positions sort by the last part of their callsign. A part not listed here sorts after these.
-const TIERS = { APP: 0, DEP: 0, TWR: 1, GND: 2, DEL: 3, RMP: 4 };
-const UNKNOWN_TIER = 5;
+// Inside a facility, positions sort by the last part of their callsign. A position with another ending (and no ERAM
+// sector, and not TMU or FMP) is left out.
+const TIERS = { APP: 0, DEP: 0, TWR: 1, GND: 2, DEL: 3, RMP: 4, FSS: 5, RDO: 6 };
+// Traffic management positions (_TMU, or _FMP, the same thing) form one block above the centers.
+const TMU_ENDINGS = ['TMU', 'FMP'];
 
 // vNAS ARTCC ids (ZID, ZDC, ...) are the only facility ids that start with Z and have their own data API file.
 const isArtccId = (id) => /^Z[A-Z0-9]{2}$/.test(id);
@@ -41,10 +43,11 @@ function* descendants(facility) {
  * @param {typeof fetch} fetchImpl  fetch, or a fake in tests
  * @param {object} [opts]
  * @param {(msg: string) => void} [opts.log]  where to note a neighbour that couldn't be found
+ * @param {(msg: string) => void} [opts.error]  where to report a position left out for its callsign
  * @returns {Promise<{ tags: string[], tagByPositionId: Record<string, string> }>} every tag once, in talk-power order,
  *   and the tag of every in-scope position. Rejects if any vNAS read fails.
  */
-async function positionGroups(homeArtccId, fetchImpl, { log = console.log } = {}) {
+async function positionGroups(homeArtccId, fetchImpl, { log = console.log, error = console.error } = {}) {
   const home = (await fetchArtccData(homeArtccId, { fetchImpl })).facility;
   const homeIds = new Set([...descendants(home)].map((f) => f.id));
 
@@ -65,6 +68,7 @@ async function positionGroups(homeArtccId, fetchImpl, { log = console.log } = {}
   }
 
   // Every in-scope position, with the facility it belongs to and the children that follow it in the order.
+  const tmus = [];
   const centers = [];
   const blocks = new Map(); // facility id -> { positions, children }
   const tagByPositionId = {};
@@ -72,9 +76,18 @@ async function positionGroups(homeArtccId, fetchImpl, { log = console.log } = {}
     const block = { positions: [], children };
     for (const p of positions) {
       if (p.frequency === GUARD_HZ) continue;
-      const entry = { tag: tagFor(p, facility.id), tier: TIERS[lastPart(p.callsign)] ?? UNKNOWN_TIER };
+      const ending = lastPart(p.callsign);
+      let list;
+      if (TMU_ENDINGS.includes(ending)) list = tmus;
+      else if (sectorId(p)) list = centers;
+      else if (ending in TIERS) list = block.positions;
+      else {
+        error(`Position groups: position ${p.callsign} has no known ending and no ERAM sector; left out.`);
+        continue;
+      }
+      const entry = { tag: tagFor(p, facility.id), tier: TIERS[ending] };
       tagByPositionId[p.id] = entry.tag;
-      (sectorId(p) ? centers : block.positions).push(entry);
+      list.push(entry);
     }
     blocks.set(facility.id, block);
   };
@@ -83,8 +96,10 @@ async function positionGroups(homeArtccId, fetchImpl, { log = console.log } = {}
   }
   for (const f of neighbours) add(f, (f.positions ?? []).filter(isNeighbourPosition), []);
 
-  // Centers first, A–Z by tag; then facilities A–Z by id, each followed by its children; inside one, by tier then tag.
-  const ordered = centers.sort((a, b) => byText(a.tag, b.tag)).map((e) => e.tag);
+  // TMU block first, then centers, each A–Z by tag; then facilities A–Z by id, each followed by its children; inside
+  // one, by tier then tag.
+  const byTag = (a, b) => byText(a.tag, b.tag);
+  const ordered = [...tmus.sort(byTag), ...centers.sort(byTag)].map((e) => e.tag);
   const visit = (id) => {
     const block = blocks.get(id);
     block.positions.sort((a, b) => a.tier - b.tier || byText(a.tag, b.tag)).forEach((e) => ordered.push(e.tag));
