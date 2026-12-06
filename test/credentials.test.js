@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { buildNameIndex, resolvePosition } = require('../src/names');
-const { MAX_OPTIONS, alertRolesByCode, heldCodes, optInAction, alertRolesFor, meetsRequirements, requirementsText, areaKeyFor, isStaffable, sessionFor, staffingOptions, onlinePositions, staffingOptionsFor, signoffsDue, signoffDone, bookedAfter, certificationsOf } = require('../src/credentials');
+const { MAX_OPTIONS, alertRolesByCode, heldCodes, optInAction, alertRolesFor, meetsRequirements, requirementsText, areaKeyFor, isStaffable, sessionFor, staffingOptions, onlinePositions, staffingOptionsFor, signoffsDue, signoffDone, bookedAfter, certificationsOf, positionLabels } = require('../src/credentials');
 
 const role = (label, roleId) => ({ label, roleId });
 const areas = [
@@ -225,4 +225,11 @@ test('certificationsOf reads certifications by role name, or by role ID when CER
   assert.deepEqual(certificationsOf(roles, new Map()), ['S-GC', 'Tower Rated', 'Member']);
   assert.deepEqual(certificationsOf(roles, new Map([['11', 'S-LC'], ['99', 'E-RC']])), ['S-LC']);
   assert.deepEqual(heldCodes(certificationsOf(roles, new Map([['11', 'S-LC']])), alertRoles), ['S-LC']);
+});
+
+test('positionLabels names a position the way Centerline shows it to controllers', () => {
+  const center = { callsign: 'IND_83_CTR', radioName: 'Indy Center', shortName: 'FLM 83', name: 'Falmouth 83', frequency: 128225000 };
+  assert.deepEqual(positionLabels(center), { name: 'FLM 83', line: 'Indy Center · FLM 83 · Falmouth 83 · 128.22' });
+  assert.deepEqual(positionLabels({ callsign: 'IND_GND', name: 'Indianapolis Ground' }), { name: null, line: 'Indianapolis Ground' });
+  assert.deepEqual(positionLabels(null), { name: null, line: null });
 });

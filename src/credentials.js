@@ -1,4 +1,5 @@
 const { resolvePosition } = require('./names');
+const { formatFrequency } = require('./feed');
 
 function alertRolesByCode(areas) {
   const byCode = new Map();
@@ -16,6 +17,12 @@ const CREDENTIAL_NAMES = {
   'T-RC': 'TRACON Radar Control',
   'E-RC': 'Enroute Radar Control',
 };
+
+function positionLabels(position) {
+  if (!position) return { name: null, line: null };
+  const line = [position.radioName, position.shortName, position.name, formatFrequency(position.frequency)].filter(Boolean).join(' · ');
+  return { name: position.shortName || null, line: line || null };
+}
 
 function certificationsOf(roles, certRoles) {
   const held = [...roles];
@@ -197,4 +204,4 @@ function bookedAfter(bookings, controller, at) {
   );
 }
 
-module.exports = { MAX_OPTIONS, CREDENTIAL_NAMES, alertRolesByCode, certificationsOf, heldCodes, optInAction, alertRolesFor, meetsRequirements, requirementsText, areaKeyFor, isStaffable, sessionFor, staffingOptions, onlinePositions, sessionPosition, staffingOptionsFor, signoffsDue, signoffDone, bookedAfter };
+module.exports = { MAX_OPTIONS, CREDENTIAL_NAMES, positionLabels, alertRolesByCode, certificationsOf, heldCodes, optInAction, alertRolesFor, meetsRequirements, requirementsText, areaKeyFor, isStaffable, sessionFor, staffingOptions, onlinePositions, sessionPosition, staffingOptionsFor, signoffsDue, signoffDone, bookedAfter };

@@ -278,7 +278,7 @@ function requestModal(type, { session = null, options = [] } = {}) {
 }
 
 const positionName = (fields) => fields.name ?? fields.position;
-const positionLine = (fields) => (fields.name ? `${fields.name} · \`${fields.position}\`` : `\`${fields.position}\``);
+const positionLine = (fields) => fields.line ?? (fields.name ? `${fields.name} · \`${fields.position}\`` : `\`${fields.position}\``);
 const zuluTime = (stay, at) => (/^\d{4}$/.test(stay ?? '') ? `${stay}Z${at ? ` (<t:${Math.floor(at / 1000)}:t>)` : ''}` : stay);
 
 const CLAIMED_COLOR = 0x2ecc71;

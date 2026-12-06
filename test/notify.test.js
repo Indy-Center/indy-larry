@@ -188,6 +188,8 @@ test('a sign-off alert names the position the way controllers do, and only a kno
   const named = signoff({ fields: { position: 'IND_83_CTR', name: 'FLM 83', controller: 'Jane Doe', stay: '0200' } }).embeds[0].toJSON();
   assert.equal(named.title, 'Relief wanted · FLM 83');
   assert.equal(named.fields[1].value, 'FLM 83 · `IND_83_CTR`');
+  const lined = signoff({ fields: { position: 'IND_83_CTR', name: 'FLM 83', line: 'Indy Center · FLM 83 · Falmouth 83 · 128.22', controller: 'Jane Doe', stay: '0200' } }).embeds[0].toJSON();
+  assert.equal(lined.fields[1].value, 'Indy Center · FLM 83 · Falmouth 83 · 128.22');
 });
 
 test('alertStatus expires only open alerts past their time', () => {

@@ -22,7 +22,7 @@ const {
   requestAlert,
   alertStatus,
 } = require('./panels');
-const { alertRolesByCode, certificationsOf, heldCodes, optInAction, alertRolesFor, meetsRequirements, requirementsText, areaKeyFor, signoffsDue, signoffDone, bookedAfter, sessionFor, staffingOptionsFor } = require('./credentials');
+const { alertRolesByCode, certificationsOf, heldCodes, optInAction, alertRolesFor, meetsRequirements, requirementsText, areaKeyFor, signoffsDue, signoffDone, bookedAfter, sessionFor, staffingOptionsFor, positionLabels } = require('./credentials');
 const { resolvePosition } = require('./names');
 
 const MINUTE = 60_000;
@@ -472,10 +472,9 @@ class Notifications {
     return area ? area.roles.map((r) => r.roleId) : null;
   }
 
-  shortNameFor({ callsign, positionId, defaultCallsign }) {
+  labelsFor({ callsign, positionId, defaultCallsign }) {
     const index = this.config.positionIndex?.() ?? null;
-    const position = resolvePosition(index, callsign, positionId) ?? resolvePosition(index, defaultCallsign);
-    return position?.shortName || null;
+    return positionLabels(resolvePosition(index, callsign, positionId) ?? resolvePosition(index, defaultCallsign));
   }
 
   async postSignoff(leaving, now = Date.now()) {
@@ -491,7 +490,7 @@ class Notifications {
       userId: leaving.userId ?? (await this.config.discordIdOf?.(leaving.cid).catch(() => null)) ?? null,
       cid: leaving.cid ?? null,
       requires: this.requiresFor(leaving) ?? this.requiresFor({ callsign: leaving.defaultCallsign }),
-      fields: { position: leaving.callsign, name: leaving.name ?? null, controller: leaving.controller, stay: zuluNow(leaving.at) },
+      fields: { position: leaving.callsign, ...this.labelsFor(leaving), controller: leaving.controller, stay: zuluNow(leaving.at) },
       roleIds,
       createdAt: now,
       expiresAt: leaving.at,
@@ -633,30 +632,30 @@ class Notifications {
     }
 
     let position;
-    let name = null;
+    let labels = null;
     let found = null;
     let requires = null;
     if (fromSession && type === 'break') {
       const session = await this.session(interaction.user.id);
-      if (!session) return this.reply(interaction, "I can't see you online any more. Press Request relief again to enter the position yourself.");
+      if (!session) return this.reply(interaction, "I can't see you online any more, so the request was not sent.");
       position = session.callsign;
-      name = session.shortName ?? this.shortNameFor(session);
+      labels = this.labelsFor(session);
       found = this.rolesForPosition({ callsign: session.callsign, positionId: session.positionId }) ?? this.rolesForPosition({ callsign: session.defaultCallsign });
       requires = this.requiresFor(session) ?? this.requiresFor({ callsign: session.defaultCallsign });
     } else if (fromSession) {
       const picked = this.config.positionIndex?.()?.byId.get(f.getStringSelectValues('position')[0]);
       if (!picked) return this.reply(interaction, 'That position is no longer listed. Press Request staffing again.');
       position = picked.callsign;
-      name = picked.shortName || null;
+      labels = positionLabels(picked);
       found = alertRolesFor(picked.requiredCredentials, this.alertRoles);
       requires = picked.requiredCredentials ?? null;
     } else {
       position = f.getTextInputValue('position').trim().toUpperCase();
-      name = this.shortNameFor({ callsign: position });
+      labels = this.labelsFor({ callsign: position });
       found = this.rolesForPosition({ callsign: position });
       requires = this.requiresFor({ callsign: position });
     }
-    const fields = type === 'break' ? { position, name, stay: f.getTextInputValue('stay') } : { position, name, reason: f.getTextInputValue('reason') };
+    const fields = type === 'break' ? { position, ...labels, stay: f.getTextInputValue('stay') } : { position, ...labels, reason: f.getTextInputValue('reason') };
     const roleIds = found ?? this.fallbackRoles(position);
     if (!roleIds) return this.reply(interaction, `I couldn't find **${position}** in the position list. Check the callsign and try again.`);
 
