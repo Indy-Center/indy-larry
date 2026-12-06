@@ -400,6 +400,84 @@ describe('the results consumer: position-groups', () => {
   });
 });
 
+describe("the results consumer: a failed position groups' list", () => {
+  const ALERTS = '300000000000000001';
+  const APPLIED = "The TeamSpeak position groups' list was applied.";
+  let writes: Write[];
+
+  beforeEach(() => {
+    Object.assign(env, { DISCORD_TOKEN: 'token', SEND_CHANNELS: `tech-team-alerts:${ALERTS}` });
+    writes = fakeDiscord({});
+    // The fake Discord answers a message post with an empty 204; a real one answers with the message.
+    const fake = globalThis.fetch;
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      const res = await fake(url, init);
+      return res.status === 204 && url.endsWith('/messages') ? new Response(JSON.stringify({ id: '900000000000000001', channel_id: ALERTS }), { status: 200 }) : res;
+    });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const alerts = () => writes.filter((write) => write.path === `/channels/${ALERTS}/messages`).map((write) => write.body?.content);
+
+  /** Sends a list and gives back the ID of the job it queued. */
+  async function queueList(): Promise<string> {
+    await post('/bot/events', { type: 'position-group-list', tags: ['QQ_CTR', 'QQA_APP'] });
+    return (await pullAll()).at(-1)!.jobId;
+  }
+
+  it("tells the tech team once, with teamspeak-bot's reason, however many tries fail", async () => {
+    const jobId = await queueList();
+    const failed = { type: 'failed', jobId, error: 'name taken: QQ_CTR (sgid 32): it holds b_group_is_permanent = 1, which no position group does' } as const;
+    await consume(failed);
+    await consume(failed);
+    expect(alerts()).toEqual([
+      "The TeamSpeak position groups' list couldn't be applied: name taken: QQ_CTR (sgid 32): it holds b_group_is_permanent = 1, which no position group does. No position group is made or updated until it is. Once the cause is fixed, run the Position groups Action in indy-larry.",
+    ]);
+  });
+
+  it("posts nothing for another job's failure, or an older list's", async () => {
+    const older = await queueList();
+    await queueList();
+    await consume({ type: 'failed', jobId: 'some-set-groups-job', error: 'unknown uid' });
+    await consume({ type: 'failed', jobId: older, error: 'name taken: QQ_CTR (sgid 32): it has 1 member' });
+    expect(alerts()).toEqual([]);
+  });
+
+  it('says the list was applied once it is, so a later failure posts again', async () => {
+    const first = await queueList();
+    await consume({ type: 'failed', jobId: first });
+    await consume({ type: 'position-groups', jobId: first, groups: [{ tag: 'QQ_CTR', sgid: 401 }] });
+    expect(alerts()).toEqual(["The TeamSpeak position groups' list couldn't be applied. No position group is made or updated until it is. Once the cause is fixed, run the Position groups Action in indy-larry.", APPLIED]);
+
+    const second = await queueList();
+    await consume({ type: 'failed', jobId: second, error: 'x'.repeat(400) });
+    expect(alerts()).toHaveLength(3);
+    expect(alerts()[2]).toContain(`couldn't be applied: ${'x'.repeat(300)}. No position group`);
+  });
+
+  it('says nothing when a list is applied with no failure standing', async () => {
+    const jobId = await queueList();
+    await consume({ type: 'position-groups', jobId, groups: [{ tag: 'QQ_CTR', sgid: 401 }] });
+    expect(alerts()).toEqual([]);
+  });
+
+  it('still keeps the groups when the applied message cannot be posted, and leaves the alert standing', async () => {
+    const jobId = await queueList();
+    await consume({ type: 'failed', jobId, error: 'boom' });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.unstubAllGlobals();
+    fakeDiscord({ forbidden: [ALERTS] });
+    const messages = await consume({ type: 'position-groups', jobId, groups: [{ tag: 'QQ_CTR', sgid: 401 }] });
+    expect(messages.map((message) => message.acked)).toEqual([true]);
+    expect(JSON.parse(env.KV.store.get(SGIDS_KEY)!)).toEqual({ QQ_CTR: 401 });
+    expect(env.KV.store.has('position-groups:sync-failed')).toBe(true);
+  });
+});
+
 describe('every other request', () => {
   it('answers 404 to another path or method, secret or not', async () => {
     const body = { type: 'sync-member', discordId: JOINER };
