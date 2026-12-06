@@ -29,9 +29,10 @@ export type PositionSession = { cid: number; tag: string };
 /**
  * A `position-sessions` list from larry's bot: for each CID whose tag differs from the kept list (new,
  * changed or gone), queue `set-position-group` for their linked TeamSpeak identity, with the tag's sgid (null
- * when gone) and every position group's sgid. A CID with no TeamSpeak link, or a tag with no sgid kept yet, is
- * skipped and kept as done. A CID identity couldn't be asked about keeps its last kept entry (none when new), so
- * the next list tries it again.
+ * when gone) and every position group's sgid. Only a CID that is settled is kept as the list has it. A tag with
+ * no sgid kept yet, and a CID identity couldn't be asked about, keep their last kept entry (none when new); a
+ * CID on a tag with no TeamSpeak link is left out. Each differs again on the next list, which tries it again:
+ * the group list may have run by then, or the member may have linked.
  */
 export async function receivePositionSessions(env: RoleSyncEnv, sessions: PositionSession[]): Promise<void> {
   const before = new Map((await env.KV.get<PositionSession[]>(POSITION_SESSIONS_KEY, 'json'))?.map(({ cid, tag }) => [cid, tag]));
@@ -41,10 +42,17 @@ export async function receivePositionSessions(env: RoleSyncEnv, sessions: Positi
 
   const sgids = (await env.KV.get<Record<string, number>>(POSITION_GROUPS_KEY, 'json')) ?? {};
   const positionGroups = Object.values(sgids);
+  /** Leaves `cid` as it was before this list, so the next list finds it changed again. */
+  const tryAgain = (cid: number) => {
+    const last = before.get(cid);
+    if (last === undefined) kept.delete(cid);
+    else kept.set(cid, last);
+  };
   for (const cid of changed) {
     const tag = kept.get(cid);
     if (tag !== undefined && !Object.hasOwn(sgids, tag)) {
-      console.log(`Position groups: no server group kept for ${tag} yet, so CID ${cid} isn't given one`);
+      console.log(`Position groups: no server group kept for ${tag} yet, so CID ${cid} is tried again on the next list`);
+      tryAgain(cid);
       continue;
     }
     let uid: string | null;
@@ -52,12 +60,14 @@ export async function receivePositionSessions(env: RoleSyncEnv, sessions: Positi
       uid = (await getUser(env, cid))?.teamspeakUid ?? null;
     } catch (error) {
       console.warn(`Position groups: couldn't look up CID ${cid} in identity, so it is tried again on the next list: ${String(error)}`);
-      const last = before.get(cid);
-      if (last === undefined) kept.delete(cid);
-      else kept.set(cid, last);
+      tryAgain(cid);
       continue;
     }
-    if (!uid) continue;
+    if (!uid) {
+      // No link: nothing to give or take. Left out while on a tag, so a member who links gets it on the next list.
+      kept.delete(cid);
+      continue;
+    }
     await jobsStore(env).enqueue({ type: 'set-position-group', uid, sgid: tag === undefined ? null : sgids[tag]!, positionGroups });
   }
 

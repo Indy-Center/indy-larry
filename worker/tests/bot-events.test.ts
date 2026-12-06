@@ -198,25 +198,51 @@ describe('POST /bot/events: position-sessions', () => {
     expect(env.IDENTITY.apiCalls).toHaveLength(calls);
   });
 
-  it('queues nothing for a CID with no TeamSpeak link, or not in identity, and does not ask again', async () => {
+  it('queues nothing for a CID with no TeamSpeak link, or not in identity, keeps neither, and asks again on the next list', async () => {
     const stranger = 1700099;
     expect(await send(sessions([UNLINKED, 'QQ_CTR'], [stranger, 'QQA_APP']))).toEqual([]);
     expect(env.IDENTITY.apiCalls).toEqual([`GET /api/users/${UNLINKED}`, `GET /api/users/${stranger}`]);
+    expect(JSON.parse(env.KV.store.get(SESSIONS_KEY)!)).toEqual([]);
     expect(await send(sessions([UNLINKED, 'QQ_CTR'], [stranger, 'QQA_APP'], [ANN, 'QQ_CTR']))).toEqual([setGroup(ANN_UID, 401)]);
-    expect(env.IDENTITY.apiCalls.slice(2)).toEqual([`GET /api/users/${ANN}`]);
+    expect(env.IDENTITY.apiCalls.slice(2).sort()).toEqual([`GET /api/users/${ANN}`, `GET /api/users/${UNLINKED}`, `GET /api/users/${stranger}`]);
+    expect(JSON.parse(env.KV.store.get(SESSIONS_KEY)!)).toEqual([{ cid: ANN, tag: 'QQ_CTR' }]);
   });
 
-  it('queues nothing, with a log line, for a tag with no sgid kept', async () => {
+  it('gives a member who links TeamSpeak while working their tag on the next list', async () => {
+    const uid = 'made-up-uid-new=';
+    expect(await send(sessions([UNLINKED, 'QQ_CTR']))).toEqual([]);
+    env.IDENTITY.users.find((user) => user.sub === String(UNLINKED))!.teamspeak_uid = uid;
+    const jobs = await send(sessions([BEN, 'QQA_APP'], [UNLINKED, 'QQ_CTR']));
+    expect(jobs).toHaveLength(2);
+    expect(jobs).toEqual(expect.arrayContaining([setGroup(uid, 401), setGroup(BEN_UID, 402)]));
+    expect(JSON.parse(env.KV.store.get(SESSIONS_KEY)!)).toEqual([{ cid: BEN, tag: 'QQA_APP' }, { cid: UNLINKED, tag: 'QQ_CTR' }]);
+  });
+
+  it('queues nothing, with a log line, for a tag with no sgid kept, and gives it on the next list once the group is kept', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     expect(await send(sessions([ANN, 'QQB_GND']))).toEqual([]);
     expect(log).toHaveBeenCalledWith(expect.stringContaining('QQB_GND'));
     expect(log).toHaveBeenCalledWith(expect.stringContaining(String(ANN)));
+    expect(JSON.parse(env.KV.store.get(SESSIONS_KEY)!)).toEqual([]);
+
+    await env.KV.put(SGIDS_KEY, JSON.stringify({ QQ_CTR: 401, QQA_APP: 402, QQA_TWR: 403, QQB_GND: 404 }));
+    expect(await send(sessions([ANN, 'QQB_GND']))).toEqual([{ ...setGroup(ANN_UID, 404), positionGroups: [401, 402, 403, 404] }]);
+    expect(JSON.parse(env.KV.store.get(SESSIONS_KEY)!)).toEqual([{ cid: ANN, tag: 'QQB_GND' }]);
   });
 
-  it('queues nothing when no group list has been kept yet', async () => {
+  it('keeps the tag a member held when their new one has no sgid yet', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    await send(sessions([ANN, 'QQ_CTR']));
+    expect(await send(sessions([ANN, 'QQB_GND']))).toEqual([]);
+    expect(JSON.parse(env.KV.store.get(SESSIONS_KEY)!)).toEqual([{ cid: ANN, tag: 'QQ_CTR' }]);
+  });
+
+  it('queues nothing when no group list has been kept yet, and gives the tags on the next list once it has', async () => {
     env.KV.store.delete(SGIDS_KEY);
     vi.spyOn(console, 'log').mockImplementation(() => {});
     expect(await send(sessions([ANN, 'QQ_CTR']))).toEqual([]);
+    await env.KV.put(SGIDS_KEY, JSON.stringify({ QQ_CTR: 401, QQA_APP: 402, QQA_TWR: 403 }));
+    expect(await send(sessions([ANN, 'QQ_CTR']))).toEqual([setGroup(ANN_UID, 401)]);
   });
 
   it('logs an identity error for a CID and retries it on the next post, leaving the others done', async () => {
