@@ -6,7 +6,7 @@ const { fatal, announceUp } = require('./errorReport').installErrorReporting(pro
 });
 const fs = require('fs');
 const { Client, GatewayIntentBits, Events } = require('discord.js');
-const { fetchFeed, groupByFacility, fetchFacilityIndex, fetchBookings, trackActivations } = require('./feed');
+const { feedReader, groupByFacility, fetchFacilityIndex, fetchBookings, trackActivations } = require('./feed');
 const { statusEmbed, noneOnlineEmbed, trafficEmbed, congestionEmbed, congestionAlert } = require('./embeds');
 const { fetchTransceivers, listPositions, countAircraft, evaluateHelp } = require('./traffic');
 const { fetchCmsPositions, buildNameIndex, applyNames } = require('./names');
@@ -17,12 +17,13 @@ const { IronMic } = require('./ironmicCommand');
 const { saveStateFile } = require('./stateFile');
 const { memberJoinHandler } = require('./botEvents');
 const { startPositionGroupList } = require('./positionGroupList');
+const { positionSessionPoster } = require('./positionSessions');
 
 const config = {
   token: process.env.DISCORD_TOKEN,
   channelId: process.env.CHANNEL_ID,
   artccIds: (process.env.ARTCC_IDS || '').split(',').map((s) => s.trim().toUpperCase()).filter(Boolean),
-  pollSeconds: Math.max(15, Number(process.env.POLL_SECONDS) || 30),
+  pollSeconds: Math.max(15, Number(process.env.POLL_SECONDS) || 15),
   includeInactive: process.env.INCLUDE_INACTIVE === 'true',
   showNames: process.env.SHOW_NAMES !== 'false',
   plannedHours: Number(process.env.PLANNED_HOURS || 3),
@@ -133,6 +134,10 @@ if (!workerEvents && (process.env.WORKER_URL || process.env.BOT_EVENTS_SECRET)) 
 }
 // The position groups' daily run: positionGroupList?.latest() is the newest { tags, tagByPositionId }, or null.
 let positionGroupList = null;
+// Who is on which position group, from each feed; posted to the Worker when it changes.
+const positionSessions = workerEvents ? positionSessionPoster(workerEvents) : null;
+// The controller feed, read with its ETag: a 304 gives back the last feed.
+const fetchFeed = feedReader();
 
 const client = new Client({ intents: [GatewayIntentBits.Guilds, ...(workerEvents ? [GatewayIntentBits.GuildMembers] : [])] });
 if (workerEvents) client.on(Events.GuildMemberAdd, memberJoinHandler(workerEvents));
@@ -398,6 +403,8 @@ async function refresh() {
   running = true;
   try {
     const feed = await fetchFeed();
+    // Not awaited: it catches its own errors and sends one post at a time, so the embeds don't wait on the Worker.
+    positionSessions?.update(feed, positionGroupList?.latest()?.tagByPositionId);
     if (trackActivations(feed, activeSince, new Date(), firstRefresh, config.artccIds)) saveState();
     firstRefresh = false;
     const { bookings, facilityTree } = await getReferenceData(); // first, so Iron Mic has the facility data

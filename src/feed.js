@@ -19,10 +19,24 @@ const RATING_SHORT = {
   Supervisor: 'SUP', Administrator: 'ADM',
 };
 
-async function fetchFeed(url = FEED_URL) {
-  const res = await timedFetch(url, { headers: { 'User-Agent': 'vnas-discord-bot' } });
-  if (!res.ok) throw new Error(`Feed request failed: HTTP ${res.status}`);
-  return res.json();
+/**
+ * Returns a function that reads the controller feed. It sends If-None-Match with the last ETag, and a
+ * 304 gives back the last feed, so callers carry on as if it were fetched. A failed read throws and
+ * keeps the last ETag and feed.
+ */
+function feedReader({ url = FEED_URL, fetchImpl } = {}) {
+  let etag = null;
+  let last = null;
+  return async () => {
+    const headers = { 'User-Agent': 'vnas-discord-bot', ...(etag && last ? { 'If-None-Match': etag } : {}) };
+    const res = await timedFetch(url, { headers }, { fetchImpl });
+    if (res.status === 304 && last) return last;
+    if (!res.ok) throw new Error(`Feed request failed: HTTP ${res.status}`);
+    const feed = res.json();
+    etag = res.headers?.get('ETag') ?? null;
+    last = feed;
+    return feed;
+  };
 }
 
 /**
@@ -213,5 +227,5 @@ async function fetchBookings({ positions: index }) {
 }
 
 module.exports = {
-  FEED_URL, fetchFeed, groupByFacility, trackActivations, formatFrequency, ARTCC_DATA_URL, fetchArtccData, fetchFacilityIndex, fetchBookings, CONTROLLER_ORDER,
+  FEED_URL, feedReader, groupByFacility, trackActivations, formatFrequency, ARTCC_DATA_URL, fetchArtccData, fetchFacilityIndex, fetchBookings, CONTROLLER_ORDER,
 };

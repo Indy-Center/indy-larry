@@ -15,7 +15,7 @@ async function timedFetch(url, init = {}, { timeoutMs = TIMEOUT_MS, fetchImpl = 
   try {
     const res = await fetchImpl(url, { ...init, signal: controller.signal });
     const text = await res.text();
-    return { ok: res.ok, status: res.status, json: () => JSON.parse(text) };
+    return { ok: res.ok, status: res.status, headers: res.headers, json: () => JSON.parse(text) };
   } catch (err) {
     if (!controller.signal.aborted) throw err;
     const where = String(url).split('?')[0];
