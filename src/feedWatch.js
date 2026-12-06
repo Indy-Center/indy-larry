@@ -2,7 +2,7 @@
 // throws, times out or answers anything but 200 or 304 (a 304 is a success: feedReader returns normally).
 // Tags stay as they are; after 5 minutes of failed reads the Worker is told once (`position-feed` `down`),
 // after 15 it is sent an empty session list once (every tag comes off), and the first good read after a
-// `down` sends `up`. Any success starts the count again.
+// `down` sends `up`, as does the first good read after the bot starts (an outage may have outlasted a restart). Any success starts the count again.
 
 const { postBotEvent } = require('./botEvents');
 
@@ -18,6 +18,9 @@ const CLEAR_AFTER_MS = 15 * 60_000;
 function feedWatch({ notify, clearSessions, now = Date.now }) {
   let failingSince = null; // when the current run of failed reads began
   let down = false; // `down` is with the Worker
+  // `up` is owed from start: a restart mid-outage leaves an alert standing that this process never saw
+  // (`up` does nothing at the Worker when no alert stands). A `down` sent owes it again.
+  let upOwed = true;
   let cleared = false; // the empty list is with the Worker
 
   return {
@@ -25,14 +28,20 @@ function feedWatch({ notify, clearSessions, now = Date.now }) {
     async failure() {
       failingSince ??= now();
       const failedFor = now() - failingSince;
-      if (failedFor >= DOWN_AFTER_MS && !down) down = await notify('down');
+      if (failedFor >= DOWN_AFTER_MS && !down) {
+        down = await notify('down');
+        if (down) upOwed = true;
+      }
       if (failedFor >= CLEAR_AFTER_MS && !cleared) cleared = await clearSessions();
     },
     /** A good read (a 304 too). After a `down`, `up` is sent first; if it doesn't get through it is sent on the next good read. */
     async success() {
       failingSince = null;
       cleared = false;
-      if (down && (await notify('up'))) down = false;
+      if (upOwed && (await notify('up'))) {
+        upOwed = false;
+        down = false;
+      }
     },
   };
 }
