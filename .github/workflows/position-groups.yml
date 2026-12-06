@@ -1,0 +1,31 @@
+name: Position groups
+
+# Run by hand: refreshes the TeamSpeak position groups from vNAS now, rather than at the bot's next daily run
+# (README, Role sync, "The position groups' list"). Posts the list to larry's Worker, which has teamspeak-bot make the groups match.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: position-groups
+  cancel-in-progress: false
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      # No npm ci: the rule and the post use only Node's own modules.
+      - name: Post the position groups to the Worker
+        env:
+          # The same settings the deploy gives the bot (build-and-deploy.yml, Write .env).
+          WORKER_URL: ${{ vars.ENV_WORKER_URL }}
+          BOT_EVENTS_SECRET: ${{ secrets.ENV_BOT_EVENTS_SECRET }}
+        run: node scripts/post-position-groups.js

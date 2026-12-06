@@ -6,7 +6,7 @@ const { fatal, announceUp } = require('./errorReport').installErrorReporting(pro
 });
 const fs = require('fs');
 const { Client, GatewayIntentBits, Events } = require('discord.js');
-const { fetchFeed, groupByFacility, fetchFacilityIndex, fetchBookings, trackActivations } = require('./feed');
+const { feedReader, groupByFacility, fetchFacilityIndex, fetchBookings, trackActivations } = require('./feed');
 const { statusEmbed, noneOnlineEmbed, trafficEmbed, congestionEmbed, congestionAlert } = require('./embeds');
 const { fetchTransceivers, listPositions, countAircraft, evaluateHelp } = require('./traffic');
 const { fetchCmsPositions, buildNameIndex, applyNames } = require('./names');
@@ -16,12 +16,15 @@ const { Notifications, parseRoles, parseAreas } = require('./notify');
 const { IronMic } = require('./ironmicCommand');
 const { saveStateFile } = require('./stateFile');
 const { memberJoinHandler } = require('./botEvents');
+const { startPositionGroupList } = require('./positionGroupList');
+const { positionSessionPoster } = require('./positionSessions');
+const { feedWatch, watchedFeed, feedNotifier } = require('./feedWatch');
 
 const config = {
   token: process.env.DISCORD_TOKEN,
   channelId: process.env.CHANNEL_ID,
   artccIds: (process.env.ARTCC_IDS || '').split(',').map((s) => s.trim().toUpperCase()).filter(Boolean),
-  pollSeconds: Math.max(15, Number(process.env.POLL_SECONDS) || 30),
+  pollSeconds: Math.max(15, Number(process.env.POLL_SECONDS) || 15),
   includeInactive: process.env.INCLUDE_INACTIVE === 'true',
   showNames: process.env.SHOW_NAMES !== 'false',
   plannedHours: Number(process.env.PLANNED_HOURS || 3),
@@ -123,15 +126,26 @@ const ironMicConfig = {
 };
 let ironMic = null;
 
-// Join sync: tell larry's Worker when someone joins, so the role sync gives them their roles now.
-// Off unless WORKER_URL and BOT_EVENTS_SECRET are both set. It needs the Server Members intent.
-const joinSync = process.env.WORKER_URL && process.env.BOT_EVENTS_SECRET ? { workerUrl: process.env.WORKER_URL, secret: process.env.BOT_EVENTS_SECRET } : null;
-if (!joinSync && (process.env.WORKER_URL || process.env.BOT_EVENTS_SECRET)) {
-  console.error('Join sync needs both WORKER_URL and BOT_EVENTS_SECRET; turning it off.');
+// What the bot tells larry's Worker: the join sync (someone joined, so the role sync gives them their roles
+// now; it needs the Server Members intent) and the position groups' list (on start and daily).
+// Both are off unless WORKER_URL and BOT_EVENTS_SECRET are both set.
+const workerEvents = process.env.WORKER_URL && process.env.BOT_EVENTS_SECRET ? { workerUrl: process.env.WORKER_URL, secret: process.env.BOT_EVENTS_SECRET } : null;
+if (!workerEvents && (process.env.WORKER_URL || process.env.BOT_EVENTS_SECRET)) {
+  console.error('The join sync and the position groups need both WORKER_URL and BOT_EVENTS_SECRET; turning them off.');
 }
+// The position groups' daily run: positionGroupList?.latest() is the newest { tags, tagByPositionId }, or null.
+let positionGroupList = null;
+// Who is on which position group, from each feed; posted to the Worker when it changes.
+const positionSessions = workerEvents ? positionSessionPoster(workerEvents) : null;
+// The controller feed, read with its ETag: a 304 gives back the last feed.
+// With a Worker to tell, failed reads are timed: 5 minutes sends `down`, 15 an empty session list, a good read `up`.
+// While the feed is down refresh() stops at the read, so the session list isn't touched until it is back.
+const fetchFeed = workerEvents
+  ? watchedFeed(feedReader(), feedWatch({ notify: feedNotifier(workerEvents), clearSessions: () => positionSessions.post([]) }))
+  : feedReader();
 
-const client = new Client({ intents: [GatewayIntentBits.Guilds, ...(joinSync ? [GatewayIntentBits.GuildMembers] : [])] });
-if (joinSync) client.on(Events.GuildMemberAdd, memberJoinHandler(joinSync));
+const client = new Client({ intents: [GatewayIntentBits.Guilds, ...(workerEvents ? [GatewayIntentBits.GuildMembers] : [])] });
+if (workerEvents) client.on(Events.GuildMemberAdd, memberJoinHandler(workerEvents));
 // discord.js reconnects on its own; these are reported (console.error) rather than left to crash the bot.
 client.on(Events.Error, (err) => console.error('Discord client error:', err));
 client.on(Events.ShardError, (err, shardId) => console.error(`Discord connection error (shard ${shardId}):`, err));
@@ -394,6 +408,8 @@ async function refresh() {
   running = true;
   try {
     const feed = await fetchFeed();
+    // Not awaited: it catches its own errors and sends one post at a time, so the embeds don't wait on the Worker.
+    positionSessions?.update(feed, positionGroupList?.latest()?.tagByPositionId);
     if (trackActivations(feed, activeSince, new Date(), firstRefresh, config.artccIds)) saveState();
     firstRefresh = false;
     const { bookings, facilityTree } = await getReferenceData(); // first, so Iron Mic has the facility data
@@ -445,6 +461,8 @@ async function refresh() {
 client.once(Events.ClientReady, async () => {
   console.log(`Logged in as ${client.user.tag}`);
   announceUp(); // first, so the "back up" post doesn't wait on (or fail with) the first refresh
+  // Not awaited: it catches its own errors, and the status board doesn't wait on vNAS's ARTCC files.
+  if (workerEvents) positionGroupList = startPositionGroupList(workerEvents);
   channel = await client.channels.fetch(config.channelId);
   if (!channel?.isTextBased()) throw new Error(`Channel ${config.channelId} is not a text channel`);
 
