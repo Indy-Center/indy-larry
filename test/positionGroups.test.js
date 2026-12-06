@@ -94,15 +94,19 @@ test('positions sharing a tag map to it and give one entry in the list', async (
   assert.deepEqual(new Set(tags), new Set(Object.values(tagByPositionId)));
 });
 
-test('the full order: centers A–Z, then facilities A–Z each followed by its children, by tier inside', async () => {
+test('the full order: TMU block, centers A–Z, then facilities A–Z each followed by its children, by tier inside', async () => {
   const { tags } = await run();
   const firstFacilityTag = tags.indexOf('CMH FR');
-  const centers = tags.slice(0, firstFacilityTag);
+
+  // The TMU block leads, A–Z by tag, and its tags are not among the centers.
+  assert.deepEqual(tags.slice(0, 2), ['ZDC 99', 'ZID 01']);
+  const centers = tags.slice(2, firstFacilityTag);
 
   // Centers: the home ARTCC's sectors and the neighbour's in one A–Z run.
   assert.equal(centers[0], 'ABB 18');
   assert.deepEqual(centers, [...centers].sort());
-  for (const t of ['FLM 83', 'UNV 77', 'ZDC 01', 'ZDC 32', 'ZID 01']) assert.ok(centers.includes(t), t);
+  for (const t of ['FLM 83', 'UNV 77', 'ZDC 01', 'ZDC 32']) assert.ok(centers.includes(t), t);
+  assert.ok(!centers.includes('ZID 01') && !centers.includes('ZDC 99'));
   assert.ok(centers.every((t) => !/ (APP|LC|GC|CD)$/.test(t)));
 
   // CMH: approach tags A–Z, then tower, ground, delivery; then its children A–Z by id, each by tier.
@@ -126,6 +130,34 @@ test('the full order: centers A–Z, then facilities A–Z each followed by its 
     'SDF AR1', 'SDF AR2', 'SDF DR1', 'SDF DR2', 'SDF FR1', 'SDF FR2', 'SDF LCE', 'SDF LCW', 'SDF GCE', 'SDF GCW',
     'SDF CD', 'UPC RC', 'FTK LC', 'FTK GC', 'LOU LC', 'LOU GC', 'LOU CD',
   ]);
+});
+
+test('an _FMP joins the TMU block, _FSS and _RDO close a facility, an unknown ending is left out with an error', async () => {
+  const pos = (id, callsign, extra = {}) => ({ id, callsign, frequency: 120_000_000, ...extra });
+  const made = {
+    id: 'ZID',
+    facility: {
+      id: 'ZID', type: 'Artcc', name: 'ZID', neighboringFacilityIds: [],
+      positions: [pos('p-ctr', 'ZID_10_CTR', { eramConfiguration: { sectorId: '10' } }), pos('p-odd', 'ZID_ABC')],
+      childFacilities: [{
+        id: 'QQA', type: 'Tracon', name: 'QQA', neighboringFacilityIds: [], childFacilities: [],
+        positions: [
+          pos('p-rdo', 'QQA_RDO'), pos('p-fss', 'QQA_FSS'), pos('p-rmp', 'QQA_RMP'), pos('p-twr', 'QQA_TWR'),
+          pos('p-fmp', 'QQA_FMP'), pos('p-xyz', 'QQA_XYZ'),
+        ],
+      }],
+    },
+  };
+  const errors = [];
+  const { fetchImpl } = fakeFetch({ ZID: made });
+  const { tags, tagByPositionId } = await positionGroups('ZID', fetchImpl, {
+    log: () => {}, error: (m) => errors.push(m),
+  });
+
+  assert.deepEqual(tags, ['QQA FMP', 'ZID 10', 'QQA TWR', 'QQA RMP', 'QQA FSS', 'QQA RDO']);
+  assert.equal(errors.length, 2);
+  assert.ok(errors.some((m) => m.includes('QQA_XYZ')) && errors.some((m) => m.includes('ZID_ABC')));
+  assert.ok(!('p-xyz' in tagByPositionId) && !('p-odd' in tagByPositionId));
 });
 
 test('a neighbour found in no neighbouring ARTCC\'s tree is left out with a log line', async () => {
