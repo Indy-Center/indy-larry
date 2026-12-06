@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { sendPositionGroupList, startPositionGroupList, DAY_MS } = require('../src/positionGroupList');
+const { sendPositionGroupList, startPositionGroupList, DAY_MS, RETRY_MS } = require('../src/positionGroupList');
 
 const WORKER_URL = 'https://larry.example.workers.dev';
 const SECRET = 'made-up-secret';
@@ -85,21 +85,21 @@ test('a refused post is logged, not thrown, and the groups are still worked out'
   assert.match(log.lines[0], /401/);
 });
 
-/** A setInterval stand-in that records the timer and lets the test fire it. */
+/** A setTimeout stand-in that records each timer and lets the test fire the newest. */
 function fakeTimer() {
   const timers = [];
-  const setInterval = (fn, ms) => {
+  const setTimeout = (fn, ms) => {
     const timer = { fn, ms, cleared: false };
     timers.push(timer);
     return timer;
   };
-  const clearInterval = (timer) => {
+  const clearTimeout = (timer) => {
     timer.cleared = true;
   };
-  return { timers, setInterval, clearInterval };
+  return { timers, setTimeout, clearTimeout, last: () => timers.at(-1) };
 }
 
-test('on start the list is posted and kept, then again every 24 hours', async () => {
+test('on start the list is posted and kept, then again 24 hours after each run', async () => {
   const { fetch, posts } = fakeFetch();
   const timer = fakeTimer();
   const list = startPositionGroupList(options({ fetch, log: logger(), ...timer }));
@@ -111,16 +111,18 @@ test('on start the list is posted and kept, then again every 24 hours', async ()
   assert.deepEqual(list.latest().tagByPositionId, { 'p-sector': 'ZQQ 01', 'p-tower': 'QAA TWR' });
 
   assert.equal(timer.timers.length, 1);
-  assert.equal(timer.timers[0].ms, DAY_MS);
+  assert.equal(timer.last().ms, DAY_MS);
   assert.equal(DAY_MS, 24 * 60 * 60 * 1000);
-  await timer.timers[0].fn();
+  await timer.last().fn();
   assert.equal(posts.length, 2);
+  assert.equal(timer.timers.length, 2);
+  assert.equal(timer.last().ms, DAY_MS);
 
   list.stop();
-  assert.equal(timer.timers[0].cleared, true);
+  assert.equal(timer.last().cleared, true);
 });
 
-test('a failed vNAS read on start posts nothing; a later one keeps the last good groups', async () => {
+test('a failed vNAS read on start posts nothing and is tried again a minute later; a later failure keeps the last good groups', async () => {
   let vnasUp = false;
   const { fetch, posts } = fakeFetch({
     vnas: () => (vnasUp ? new Response(JSON.stringify(HOME)) : new Response('down', { status: 503 })),
@@ -133,15 +135,45 @@ test('a failed vNAS read on start posts nothing; a later one keeps the last good
   assert.equal(posts.length, 0);
   assert.equal(list.latest(), null);
   assert.match(log.lines[0], /503/);
+  assert.equal(RETRY_MS, 60 * 1000);
+  assert.equal(timer.last().ms, RETRY_MS);
 
   vnasUp = true;
-  await timer.timers[0].fn();
+  await timer.last().fn();
   assert.equal(posts.length, 1);
   const good = list.latest();
   assert.ok(good);
+  assert.equal(timer.last().ms, DAY_MS);
 
   vnasUp = false;
-  await timer.timers[0].fn();
+  await timer.last().fn();
   assert.equal(posts.length, 1);
   assert.equal(list.latest(), good);
+  assert.equal(timer.last().ms, RETRY_MS);
+});
+
+test('a list the Worker does not take is sent again a minute later, with the groups kept meanwhile', async () => {
+  let workerUp = false;
+  const { fetch, posts } = fakeFetch({ worker: () => new Response(null, { status: workerUp ? 202 : 503 }) });
+  const timer = fakeTimer();
+  const list = startPositionGroupList(options({ fetch, log: logger(), ...timer }));
+
+  await list.ready;
+  assert.equal(posts.length, 1);
+  assert.ok(list.latest());
+  assert.equal(timer.last().ms, RETRY_MS);
+
+  workerUp = true;
+  await timer.last().fn();
+  assert.equal(posts.length, 2);
+  assert.equal(timer.last().ms, DAY_MS);
+});
+
+test('a run that finishes after stop sets no further timer', async () => {
+  const { fetch } = fakeFetch();
+  const timer = fakeTimer();
+  const list = startPositionGroupList(options({ fetch, log: logger(), ...timer }));
+  list.stop();
+  await list.ready;
+  assert.equal(timer.timers.length, 0);
 });
