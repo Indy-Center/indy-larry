@@ -19,10 +19,24 @@ const RATING_SHORT = {
   Supervisor: 'SUP', Administrator: 'ADM',
 };
 
-async function fetchFeed(url = FEED_URL) {
-  const res = await timedFetch(url, { headers: { 'User-Agent': 'vnas-discord-bot' } });
-  if (!res.ok) throw new Error(`Feed request failed: HTTP ${res.status}`);
-  return res.json();
+/**
+ * Returns a function that reads the controller feed. It sends If-None-Match with the last ETag, and a
+ * 304 gives back the last feed, so callers carry on as if it were fetched. A failed read throws and
+ * keeps the last ETag and feed.
+ */
+function feedReader({ url = FEED_URL, fetchImpl } = {}) {
+  let etag = null;
+  let last = null;
+  return async () => {
+    const headers = { 'User-Agent': 'vnas-discord-bot', ...(etag && last ? { 'If-None-Match': etag } : {}) };
+    const res = await timedFetch(url, { headers }, { fetchImpl });
+    if (res.status === 304 && last) return last;
+    if (!res.ok) throw new Error(`Feed request failed: HTTP ${res.status}`);
+    const feed = res.json();
+    etag = res.headers?.get('ETag') ?? null;
+    last = feed;
+    return feed;
+  };
 }
 
 /**
@@ -145,6 +159,13 @@ function formatFrequency(hz) {
 const ARTCC_DATA_URL = 'https://data-api.vnas.vatsim.net/api/artccs/';
 const BOOKINGS_URL = 'https://atc-bookings.vatsim.net/api/booking';
 
+/** Reads one ARTCC's file from the vNAS data API. Throws if the request fails. */
+async function fetchArtccData(artccId, { fetchImpl } = {}) {
+  const res = await timedFetch(ARTCC_DATA_URL + artccId, { headers: { 'User-Agent': 'vnas-discord-bot' } }, { fetchImpl });
+  if (!res.ok) throw new Error(`ARTCC data request for ${artccId} failed: HTTP ${res.status}`);
+  return res.json();
+}
+
 /**
  * Reads the vNAS ARTCC data into two lookups:
  *   positions:  callsign -> facility, so bookings (which only carry a callsign) can be tied
@@ -156,9 +177,7 @@ async function fetchFacilityIndex(artccIds) {
   const positions = new Map();
   const facilities = new Map();
   for (const artccId of artccIds) {
-    const res = await timedFetch(ARTCC_DATA_URL + artccId, { headers: { 'User-Agent': 'vnas-discord-bot' } });
-    if (!res.ok) throw new Error(`ARTCC data request for ${artccId} failed: HTTP ${res.status}`);
-    const data = await res.json();
+    const data = await fetchArtccData(artccId);
 
     const walk = (facility) => {
       const key = `${artccId}:${facility.id}`;
@@ -208,5 +227,5 @@ async function fetchBookings({ positions: index }) {
 }
 
 module.exports = {
-  FEED_URL, fetchFeed, groupByFacility, trackActivations, formatFrequency, fetchFacilityIndex, fetchBookings, CONTROLLER_ORDER,
+  FEED_URL, feedReader, groupByFacility, trackActivations, formatFrequency, ARTCC_DATA_URL, fetchArtccData, fetchFacilityIndex, fetchBookings, CONTROLLER_ORDER,
 };
