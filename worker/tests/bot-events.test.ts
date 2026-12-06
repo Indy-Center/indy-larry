@@ -4,12 +4,22 @@ import type { RoleSyncMessage } from '../src/role-sync';
 import { TeamSpeakJobs } from '../src/teamspeak-jobs';
 import type { TeamSpeakJob, TeamSpeakResult } from '../src/teamspeak-shape';
 import { batchOf, fakeDurableObjects, fakeKv, fakeQueue, type FakeKv } from './fake-cloudflare';
+import { identityEnv, idUser, type FakeUser } from './fake-identity';
 
 const SECRET = 'made-up-bot-events-secret';
 const TS_SECRET = 'made-up-teamspeak-bot-secret';
 const JOINER = '500000000000000007';
 const URL = 'https://indy-larry.example.workers.dev';
 const SGIDS_KEY = 'position-groups:sgids';
+const SESSIONS_KEY = 'position-groups:sessions';
+
+/** Made-up members: two linked to TeamSpeak, one signed in to identity but not linked. */
+const ANN = 1700001;
+const BEN = 1700002;
+const UNLINKED = 1700003;
+const ANN_UID = 'made-up-uid-ann=';
+const BEN_UID = 'made-up-uid-ben=';
+const linked = (cid: number, uid: string): FakeUser => ({ ...idUser(cid), teamspeak_uid: uid });
 
 let env: {
   BOT_EVENTS_SECRET?: string;
@@ -18,7 +28,7 @@ let env: {
   TEAMSPEAK_BOT_SECRET: string;
   TEAMSPEAK_RESULTS: ReturnType<typeof fakeQueue<TeamSpeakResult>>;
   TEAMSPEAK_JOBS: ReturnType<typeof fakeDurableObjects<TeamSpeakJobs>>;
-};
+} & ReturnType<typeof identityEnv>;
 let larry: Larry;
 
 beforeEach(() => {
@@ -29,6 +39,7 @@ beforeEach(() => {
     TEAMSPEAK_BOT_SECRET: TS_SECRET,
     TEAMSPEAK_RESULTS: fakeQueue<TeamSpeakResult>(),
     TEAMSPEAK_JOBS: fakeDurableObjects((ctx) => new TeamSpeakJobs(ctx, {})),
+    ...identityEnv([linked(ANN, ANN_UID), linked(BEN, BEN_UID), idUser(UNLINKED)]),
   };
   larry = new Larry({} as ExecutionContext, env as never);
 });
@@ -130,6 +141,132 @@ describe('POST /bot/events: position-group-list', () => {
       expect(res.status, JSON.stringify(body)).toBe(400);
     }
     expect(await pullAll()).toEqual([]);
+  });
+});
+
+describe('POST /bot/events: position-sessions', () => {
+  const sessions = (...list: [number, string][]) => ({ type: 'position-sessions', sessions: list.map(([cid, tag]) => ({ cid, tag })) });
+  const setGroup = (uid: string, sgid: number | null) => ({ jobId: expect.any(String), type: 'set-position-group', uid, sgid, positionGroups: [401, 402, 403] });
+
+  beforeEach(async () => {
+    await env.KV.put(SGIDS_KEY, JSON.stringify({ QQ_CTR: 401, QQA_APP: 402, QQA_TWR: 403 }));
+  });
+
+  /** Posts the event, expects 202, and gives back what teamspeak-bot would pull next. */
+  async function send(event: unknown): Promise<TeamSpeakJob[]> {
+    expect((await post('/bot/events', event)).status).toBe(202);
+    return pullAll();
+  }
+
+  it('queues the tag for a member who signs on, with every position group, and keeps the list', async () => {
+    expect(await send(sessions([ANN, 'QQ_CTR']))).toEqual([setGroup(ANN_UID, 401)]);
+    expect(JSON.parse(env.KV.store.get(SESSIONS_KEY)!)).toEqual([{ cid: ANN, tag: 'QQ_CTR' }]);
+    expect(env.ROLE_SYNC_QUEUE.sent).toEqual([]);
+  });
+
+  it('queues the new tag when a member changes position, and only for them', async () => {
+    await send(sessions([ANN, 'QQ_CTR'], [BEN, 'QQA_APP']));
+    expect(await send(sessions([ANN, 'QQA_TWR'], [BEN, 'QQA_APP']))).toEqual([setGroup(ANN_UID, 403)]);
+  });
+
+  it('queues null for a member who signs off', async () => {
+    await send(sessions([ANN, 'QQ_CTR'], [BEN, 'QQA_APP']));
+    expect(await send(sessions([BEN, 'QQA_APP']))).toEqual([setGroup(ANN_UID, null)]);
+    expect(JSON.parse(env.KV.store.get(SESSIONS_KEY)!)).toEqual([{ cid: BEN, tag: 'QQA_APP' }]);
+  });
+
+  it('queues null for every kept member when an empty list follows a non-empty one', async () => {
+    await send(sessions([ANN, 'QQ_CTR'], [BEN, 'QQA_APP']));
+    const jobs = await send(sessions());
+    expect(jobs).toHaveLength(2);
+    expect(jobs).toEqual(expect.arrayContaining([setGroup(ANN_UID, null), setGroup(BEN_UID, null)]));
+    expect(JSON.parse(env.KV.store.get(SESSIONS_KEY)!)).toEqual([]);
+  });
+
+  it('takes an empty list as the first one and queues nothing', async () => {
+    expect(await send(sessions())).toEqual([]);
+    expect(env.IDENTITY.apiCalls).toEqual([]);
+  });
+
+  it('queues nothing, and asks identity nothing, for a list the same as the last', async () => {
+    await send(sessions([ANN, 'QQ_CTR']));
+    const calls = env.IDENTITY.apiCalls.length;
+    expect(await send(sessions([ANN, 'QQ_CTR']))).toEqual([]);
+    expect(env.IDENTITY.apiCalls).toHaveLength(calls);
+  });
+
+  it('queues nothing for a CID with no TeamSpeak link, or not in identity, and does not ask again', async () => {
+    const stranger = 1700099;
+    expect(await send(sessions([UNLINKED, 'QQ_CTR'], [stranger, 'QQA_APP']))).toEqual([]);
+    expect(env.IDENTITY.apiCalls).toEqual([`GET /api/users/${UNLINKED}`, `GET /api/users/${stranger}`]);
+    expect(await send(sessions([UNLINKED, 'QQ_CTR'], [stranger, 'QQA_APP'], [ANN, 'QQ_CTR']))).toEqual([setGroup(ANN_UID, 401)]);
+    expect(env.IDENTITY.apiCalls.slice(2)).toEqual([`GET /api/users/${ANN}`]);
+  });
+
+  it('queues nothing, with a log line, for a tag with no sgid kept', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await send(sessions([ANN, 'QQB_GND']))).toEqual([]);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('QQB_GND'));
+    expect(log).toHaveBeenCalledWith(expect.stringContaining(String(ANN)));
+  });
+
+  it('queues nothing when no group list has been kept yet', async () => {
+    env.KV.store.delete(SGIDS_KEY);
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await send(sessions([ANN, 'QQ_CTR']))).toEqual([]);
+  });
+
+  it('logs an identity error for a CID and retries it on the next post, leaving the others done', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await send(sessions([BEN, 'QQA_APP']));
+    env.IDENTITY.down = true;
+    expect(await send(sessions([ANN, 'QQ_CTR'], [BEN, 'QQA_APP']))).toEqual([]);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(String(ANN)));
+    expect(JSON.parse(env.KV.store.get(SESSIONS_KEY)!)).toEqual([{ cid: BEN, tag: 'QQA_APP' }]);
+
+    env.IDENTITY.down = false;
+    expect(await send(sessions([ANN, 'QQ_CTR'], [BEN, 'QQA_APP']))).toEqual([setGroup(ANN_UID, 401)]);
+    expect(JSON.parse(env.KV.store.get(SESSIONS_KEY)!)).toEqual([{ cid: ANN, tag: 'QQ_CTR' }, { cid: BEN, tag: 'QQA_APP' }]);
+  });
+
+  it('retries a sign-off whose identity call failed on the next post', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await send(sessions([ANN, 'QQ_CTR']));
+    env.IDENTITY.down = true;
+    expect(await send(sessions())).toEqual([]);
+    env.IDENTITY.down = false;
+    expect(await send(sessions())).toEqual([setGroup(ANN_UID, null)]);
+    expect(JSON.parse(env.KV.store.get(SESSIONS_KEY)!)).toEqual([]);
+  });
+
+  it('answers 400 to a non-integer CID, a blank tag or a repeated CID, and queues and keeps nothing', async () => {
+    const bodies = [
+      { type: 'position-sessions' },
+      { type: 'position-sessions', sessions: 'none' },
+      { type: 'position-sessions', sessions: [null] },
+      { type: 'position-sessions', sessions: [{ tag: 'QQ_CTR' }] },
+      { type: 'position-sessions', sessions: [{ cid: String(ANN), tag: 'QQ_CTR' }] },
+      { type: 'position-sessions', sessions: [{ cid: 1700001.5, tag: 'QQ_CTR' }] },
+      { type: 'position-sessions', sessions: [{ cid: ANN }] },
+      { type: 'position-sessions', sessions: [{ cid: ANN, tag: 7 }] },
+      { type: 'position-sessions', sessions: [{ cid: ANN, tag: '' }] },
+      { type: 'position-sessions', sessions: [{ cid: ANN, tag: '  ' }] },
+      { type: 'position-sessions', sessions: [{ cid: ANN, tag: 'QQ_CTR' }, { cid: ANN, tag: 'QQA_APP' }] },
+    ];
+    for (const body of bodies) {
+      const res = await post('/bot/events', body);
+      expect(res.status, JSON.stringify(body)).toBe(400);
+    }
+    expect(await pullAll()).toEqual([]);
+    expect(env.KV.store.has(SESSIONS_KEY)).toBe(false);
+  });
+
+  it('queues no set-position-group when a member connects to TeamSpeak', async () => {
+    await send(sessions([ANN, 'QQ_CTR']));
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await consume({ type: 'client-connected', uid: ANN_UID, clientId: 5, nickname: 'Ann' });
+    expect((await pullAll()).filter((job) => job.type === 'set-position-group')).toEqual([]);
   });
 });
 
