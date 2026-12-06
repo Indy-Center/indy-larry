@@ -1,5 +1,7 @@
 import { SNOWFLAKE } from './discord';
+import { ALERT_CHANNEL, clearAlert, postOnce } from './alerts';
 import { readJson, status } from './http';
+import { sendNow } from './send';
 import { queuePositionGroups, receivePositionSessions, type PositionSession } from './position-groups';
 import type { RoleSyncEnv, RoleSyncMessage } from './role-sync';
 
@@ -21,7 +23,21 @@ export type BotEventsEnv = RoleSyncEnv & {
 type BotEvent =
   | { type: 'sync-member'; discordId: string }
   | { type: 'position-group-list'; tags: string[] }
-  | { type: 'position-sessions'; sessions: PositionSession[] };
+  | { type: 'position-sessions'; sessions: PositionSession[] }
+  | { type: 'position-feed'; status: 'down' | 'up' };
+
+const FEED_DOWN_KEY = 'position-groups:feed-down';
+const FEED_DOWN_TEXT = 'The vNAS controller feed has been unreadable for 5 minutes. Position groups are frozen and come off TeamSpeak at 15.';
+const FEED_UP_TEXT = 'The vNAS controller feed is back.';
+
+/** `down`: tell the tech channel once. `up`: say it is back, only if the `down` alert was posted, and forget that alert. */
+async function receivePositionFeed(env: BotEventsEnv, feedStatus: 'down' | 'up'): Promise<void> {
+  if (feedStatus === 'down') return postOnce(env, FEED_DOWN_KEY, FEED_DOWN_TEXT);
+  if (!(await env.KV.get(FEED_DOWN_KEY))) return;
+  // Send first: if it throws, the alert stays and the bot's retry of `up` still finds it.
+  await sendNow(env, 'channel', { channel: ALERT_CHANNEL, content: FEED_UP_TEXT, allowedMentions: { parse: [] } });
+  await clearAlert(env, FEED_DOWN_KEY);
+}
 
 /**
  * Queues a known event's jobs (`sync-member` on `role-sync`; `sync-position-groups` and `set-position-group`
@@ -38,6 +54,10 @@ export async function botEvent(request: Request, env: BotEventsEnv): Promise<Res
     await receivePositionSessions(env, event.sessions);
     return status(202);
   }
+  if (event.type === 'position-feed') {
+    await receivePositionFeed(env, event.status);
+    return status(202);
+  }
   const job: RoleSyncMessage = { type: 'sync-member', discordId: event.discordId };
   await env.ROLE_SYNC_QUEUE.send(job);
   return status(202);
@@ -46,7 +66,8 @@ export async function botEvent(request: Request, env: BotEventsEnv): Promise<Res
 /** The body as a known event, or null for anything else. */
 function readEvent(body: unknown): BotEvent | null {
   if (!body || typeof body !== 'object') return null;
-  const { type, discordId, tags, sessions } = body as Record<string, unknown>;
+  const { type, discordId, tags, sessions, status: feedStatus } = body as Record<string, unknown>;
+  if (type === 'position-feed' && (feedStatus === 'down' || feedStatus === 'up')) return { type, status: feedStatus };
   if (type === 'sync-member' && typeof discordId === 'string' && SNOWFLAKE.test(discordId)) return { type, discordId };
   if (type === 'position-group-list' && isTagList(tags)) return { type, tags };
   if (type === 'position-sessions' && isSessionList(sessions)) return { type, sessions: sessions.map(({ cid, tag }) => ({ cid, tag })) };

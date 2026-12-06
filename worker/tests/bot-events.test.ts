@@ -4,6 +4,7 @@ import type { RoleSyncMessage } from '../src/role-sync';
 import { TeamSpeakJobs } from '../src/teamspeak-jobs';
 import type { TeamSpeakJob, TeamSpeakResult } from '../src/teamspeak-shape';
 import { batchOf, fakeDurableObjects, fakeKv, fakeQueue, type FakeKv } from './fake-cloudflare';
+import { fakeDiscord, type Server, type Write } from './fake-discord';
 import { identityEnv, idUser, type FakeUser } from './fake-identity';
 
 const SECRET = 'made-up-bot-events-secret';
@@ -23,6 +24,8 @@ const linked = (cid: number, uid: string): FakeUser => ({ ...idUser(cid), teamsp
 
 let env: {
   BOT_EVENTS_SECRET?: string;
+  DISCORD_TOKEN?: string;
+  SEND_CHANNELS?: string;
   ROLE_SYNC_QUEUE: ReturnType<typeof fakeQueue<RoleSyncMessage>>;
   KV: FakeKv;
   TEAMSPEAK_BOT_SECRET: string;
@@ -267,6 +270,71 @@ describe('POST /bot/events: position-sessions', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     await consume({ type: 'client-connected', uid: ANN_UID, clientId: 5, nickname: 'Ann' });
     expect((await pullAll()).filter((job) => job.type === 'set-position-group')).toEqual([]);
+  });
+});
+
+describe('POST /bot/events: position-feed', () => {
+  const ALERTS = '300000000000000001';
+  const DOWN = 'The vNAS controller feed has been unreadable for 5 minutes. Position groups are frozen and come off TeamSpeak at 15.';
+  const UP = 'The vNAS controller feed is back.';
+  let writes: Write[];
+
+  /** The fake Discord, which answers a message post with an empty 204; a real one answers with the message. */
+  function discord(server: Server) {
+    const recorded = fakeDiscord(server);
+    const fake = globalThis.fetch;
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      const res = await fake(url, init);
+      return res.status === 204 && url.endsWith('/messages') ? new Response(JSON.stringify({ id: '900000000000000001', channel_id: ALERTS }), { status: 200 }) : res;
+    });
+    return recorded;
+  }
+
+  beforeEach(() => {
+    Object.assign(env, { DISCORD_TOKEN: 'token', SEND_CHANNELS: `tech-team-alerts:${ALERTS}` });
+    writes = discord({});
+  });
+
+  const alerts = () => writes.filter((write) => write.path === `/channels/${ALERTS}/messages`).map((write) => write.body?.content);
+  const feed = (status: unknown) => post('/bot/events', { type: 'position-feed', status });
+
+  it('posts the alert once for two downs', async () => {
+    expect((await feed('down')).status).toBe(202);
+    expect((await feed('down')).status).toBe(202);
+    expect(alerts()).toEqual([DOWN]);
+  });
+
+  it('clears the alert and says the feed is back on up, so a later down posts again', async () => {
+    await feed('down');
+    expect((await feed('up')).status).toBe(202);
+    expect(alerts()).toEqual([DOWN, UP]);
+    expect(env.KV.store.has('position-groups:feed-down')).toBe(false);
+    await feed('down');
+    expect(alerts()).toEqual([DOWN, UP, DOWN]);
+  });
+
+  it('posts nothing on up without a down, or on a second up', async () => {
+    expect((await feed('up')).status).toBe(202);
+    await feed('down');
+    await feed('up');
+    await feed('up');
+    expect(alerts()).toEqual([DOWN, UP]);
+  });
+
+  it('keeps the alert when the back message fails, so the bot sending up again still says it', async () => {
+    await feed('down');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    writes = discord({ forbidden: [ALERTS] });
+    await expect(feed('up')).rejects.toThrow();
+    expect(env.KV.store.has('position-groups:feed-down')).toBe(true);
+    writes = discord({});
+    await feed('up');
+    expect(alerts()).toEqual([UP]);
+  });
+
+  it('answers 400 to any other status, and posts nothing', async () => {
+    for (const status of ['sideways', '', 5, null, undefined]) expect((await feed(status)).status, String(status)).toBe(400);
+    expect(alerts()).toEqual([]);
   });
 });
 
