@@ -1,6 +1,7 @@
 import { readJson, status } from './http';
 import { receiveAccounts } from './platforms/teamspeak';
 import { receiveConnect } from './platforms/teamspeak-links';
+import { receiveFailedJob, receivePositionGroups } from './position-groups';
 import { consumeEach, sendInBatches } from './queues';
 import { startRoleSync, type RoleSyncEnv } from './role-sync';
 import { jobsStore, MAX_PULL, type TeamSpeakJobsEnv } from './teamspeak-jobs';
@@ -76,7 +77,10 @@ const RESULTS: { [Type in TeamSpeakResult['type']]: ResultKind<Extract<TeamSpeak
   },
   failed: {
     valid: ({ jobId, error }) => isText(jobId) && (error === undefined || typeof error === 'string'),
-    handle: async (_env, result) => console.warn(`TeamSpeak job ${result.jobId} failed${result.error ? `: ${result.error}` : ''}`),
+    async handle(env, result) {
+      console.warn(`TeamSpeak job ${result.jobId} failed${result.error ? `: ${result.error}` : ''}`);
+      await receiveFailedJob(env, result);
+    },
   },
   heartbeat: {
     valid: ({ at }) => isText(at),
@@ -98,6 +102,10 @@ const RESULTS: { [Type in TeamSpeakResult['type']]: ResultKind<Extract<TeamSpeak
     valid: ({ uid, clientId, nickname }) => isText(uid) && Number.isInteger(clientId) && (clientId as number) >= 0 && typeof nickname === 'string',
     handle: receiveConnect,
   },
+  'position-groups': {
+    valid: ({ jobId, groups }) => isText(jobId) && Array.isArray(groups) && groups.every(isPositionGroup),
+    handle: receivePositionGroups,
+  },
 };
 
 function isResult(value: unknown): value is TeamSpeakResult {
@@ -114,4 +122,10 @@ function isHolder(holder: unknown): boolean {
   if (!holder || typeof holder !== 'object') return false;
   const { uid, groups } = holder as { uid?: unknown; groups?: unknown };
   return isText(uid) && Array.isArray(groups) && groups.every((id) => Number.isInteger(id) && id > 0);
+}
+
+function isPositionGroup(group: unknown): boolean {
+  if (!group || typeof group !== 'object') return false;
+  const { tag, sgid } = group as { tag?: unknown; sgid?: unknown };
+  return isText(tag) && Number.isInteger(sgid) && (sgid as number) > 0;
 }
