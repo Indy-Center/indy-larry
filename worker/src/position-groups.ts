@@ -1,5 +1,7 @@
+import { ALERT_CHANNEL, clearAlert, postOnce } from './alerts';
 import { getUser } from './identity';
 import type { RoleSyncEnv } from './role-sync';
+import { sendNow } from './send';
 import { jobsStore } from './teamspeak-jobs';
 import type { TeamSpeakResult } from './teamspeak-shape';
 
@@ -14,10 +16,35 @@ import type { TeamSpeakResult } from './teamspeak-shape';
 /** `{ tag: sgid }` from the latest `position-groups` result, with no TTL. Written by the results consumer only. */
 export const POSITION_GROUPS_KEY = 'position-groups:sgids';
 
+/** The ID of the latest `sync-position-groups` job queued, so its `failed` result can be told from any other job's. */
+export const SYNC_JOB_KEY = 'position-groups:sync-job';
+/** Set while the tech team has been told the latest `sync-position-groups` job failed. */
+export const SYNC_FAILED_KEY = 'position-groups:sync-failed';
+const SYNC_APPLIED_TEXT = "The TeamSpeak position groups' list was applied.";
+/** The most of teamspeak-bot's error an alert quotes. */
+const ERROR_LENGTH = 300;
+
 /** Queues `sync-position-groups` for `tags`, replacing one not yet pulled, with every sgid kept as `known`. */
 export async function queuePositionGroups(env: RoleSyncEnv, tags: string[]): Promise<void> {
   const kept = (await env.KV.get<Record<string, number>>(POSITION_GROUPS_KEY, 'json')) ?? {};
-  await jobsStore(env).enqueueReplacing({ type: 'sync-position-groups', tags: [...tags], known: Object.values(kept) });
+  const jobId = await jobsStore(env).enqueueReplacing({ type: 'sync-position-groups', tags: [...tags], known: Object.values(kept) });
+  await env.KV.put(SYNC_JOB_KEY, jobId);
+}
+
+/**
+ * A `failed` result: when it is the latest `sync-position-groups` job's, tell the tech team once, with
+ * teamspeak-bot's reason, since no position group is made or updated until that job works. Each try of a
+ * retried job sends `failed`, so the alert stands until a `position-groups` result clears it. Any other
+ * job's failure is only logged, by the caller.
+ */
+export async function receiveFailedJob(env: RoleSyncEnv, result: Extract<TeamSpeakResult, { type: 'failed' }>): Promise<void> {
+  if (result.jobId !== (await env.KV.get(SYNC_JOB_KEY))) return;
+  const why = result.error ? `: ${result.error.slice(0, ERROR_LENGTH)}` : '';
+  await postOnce(
+    env,
+    SYNC_FAILED_KEY,
+    `The TeamSpeak position groups' list couldn't be applied${why}. No position group is made or updated until it is. Once the cause is fixed, run the Position groups Action in indy-larry.`,
+  );
 }
 
 /** Who holds which position group: the last `position-sessions` list taken, less any CID still to retry. */
@@ -80,4 +107,12 @@ export async function receivePositionGroups(env: RoleSyncEnv, result: Extract<Te
   const sgids = Object.fromEntries(result.groups.map(({ tag, sgid }) => [tag, sgid]));
   await env.KV.put(POSITION_GROUPS_KEY, JSON.stringify(sgids));
   console.log(`TeamSpeak job ${result.jobId}: ${result.groups.length} position groups kept`);
+  if (!(await env.KV.get(SYNC_FAILED_KEY))) return;
+  // A failure was reported: say it is over. Send first, so a send that fails leaves the alert to clear next time.
+  try {
+    await sendNow(env, 'channel', { channel: ALERT_CHANNEL, content: SYNC_APPLIED_TEXT, allowedMentions: { parse: [] } });
+    await clearAlert(env, SYNC_FAILED_KEY);
+  } catch (error) {
+    console.error(`Couldn't post that the position groups' list was applied to ${ALERT_CHANNEL}: ${String(error)}`);
+  }
 }

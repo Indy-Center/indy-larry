@@ -1,7 +1,7 @@
 import { readJson, status } from './http';
 import { receiveAccounts } from './platforms/teamspeak';
 import { receiveConnect } from './platforms/teamspeak-links';
-import { receivePositionGroups } from './position-groups';
+import { receiveFailedJob, receivePositionGroups } from './position-groups';
 import { consumeEach, sendInBatches } from './queues';
 import { startRoleSync, type RoleSyncEnv } from './role-sync';
 import { jobsStore, MAX_PULL, type TeamSpeakJobsEnv } from './teamspeak-jobs';
@@ -77,7 +77,10 @@ const RESULTS: { [Type in TeamSpeakResult['type']]: ResultKind<Extract<TeamSpeak
   },
   failed: {
     valid: ({ jobId, error }) => isText(jobId) && (error === undefined || typeof error === 'string'),
-    handle: async (_env, result) => console.warn(`TeamSpeak job ${result.jobId} failed${result.error ? `: ${result.error}` : ''}`),
+    async handle(env, result) {
+      console.warn(`TeamSpeak job ${result.jobId} failed${result.error ? `: ${result.error}` : ''}`);
+      await receiveFailedJob(env, result);
+    },
   },
   heartbeat: {
     valid: ({ at }) => isText(at),
