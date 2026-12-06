@@ -3,6 +3,9 @@
 
 const { fetchArtccData } = require('./feed');
 
+// The home ARTCC: the one setting. Another facility changes it here to use the same rule.
+const HOME_ARTCC_ID = 'ZID';
+
 const GUARD_HZ = 121_500_000;
 
 // Inside a facility, positions sort by the last part of their callsign. A part not listed here sorts after these.
@@ -93,4 +96,4 @@ async function positionGroups(homeArtccId, fetchImpl, { log = console.log } = {}
   return { tags: [...new Set(ordered)], tagByPositionId };
 }
 
-module.exports = { positionGroups };
+module.exports = { positionGroups, HOME_ARTCC_ID };
