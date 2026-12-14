@@ -38,7 +38,7 @@ jobs:
       # Roles and channels (README, Roles and channels). Left unset, those methods refuse every call.
       GUILD_ID: ${{ vars.ENV_GUILD_ID }}
       CHANNEL_CATEGORIES: ${{ vars.ENV_CHANNEL_CATEGORIES }}
-      # Where the Worker reports its errors: #larry-errors, the channel the VPS bot reports to. Blank sends nothing.
+      # Where the Worker reports its errors: ENV_ERROR_CHANNEL_ID, the channel the VPS bot reports to. Blank sends nothing.
       ERROR_CHANNEL_ID: ${{ secrets.ENV_ERROR_CHANNEL_ID || vars.ENV_ERROR_CHANNEL_ID }}
       RELEASE: ${{ github.sha }}
       # The role sync's client at identity (README, Role sync): the ID is a var, the secret a Worker secret.
@@ -232,7 +232,6 @@ jobs:
           ENV_OFFLINE_MINUTES: ${{ secrets.ENV_OFFLINE_MINUTES || vars.ENV_OFFLINE_MINUTES }}
           ENV_PANEL_CHANNEL_ID: ${{ secrets.ENV_PANEL_CHANNEL_ID || vars.ENV_PANEL_CHANNEL_ID }}
           ENV_ALERT_CHANNEL_ID: ${{ secrets.ENV_ALERT_CHANNEL_ID || vars.ENV_ALERT_CHANNEL_ID }}
-          ENV_RELIEF_ROLES: ${{ secrets.ENV_RELIEF_ROLES || vars.ENV_RELIEF_ROLES }}
           ENV_CAB_ROLES: ${{ secrets.ENV_CAB_ROLES || vars.ENV_CAB_ROLES }}
           ENV_TRACON_ROLES: ${{ secrets.ENV_TRACON_ROLES || vars.ENV_TRACON_ROLES }}
           ENV_ENROUTE_ROLES: ${{ secrets.ENV_ENROUTE_ROLES || vars.ENV_ENROUTE_ROLES }}

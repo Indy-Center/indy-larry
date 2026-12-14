@@ -1,7 +1,7 @@
 import type { SendEnv } from './send';
 
 /**
- * The Worker reports its errors to Discord, in ERROR_CHANNEL_ID (#larry-errors), the channel the VPS bot reports to.
+ * The Worker reports its errors to Discord, in ERROR_CHANNEL_ID (set from ENV_ERROR_CHANNEL_ID), the channel the VPS bot reports to.
  * With it unset, nothing is sent.
  *
  * index.ts gives every RPC call and queue batch an ErrorReport: what went wrong during it is added, and the lot is
