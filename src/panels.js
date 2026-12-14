@@ -18,49 +18,24 @@ const { CREDENTIAL_NAMES } = require('./credentials');
 const MIN_HOURS = 1;
 const MAX_HOURS = 24;
 
-const RELIEF_OPTIONS = [
-  { value: 'temp', label: 'Temporary', description: `${MIN_HOURS} to ${MAX_HOURS} hours; you'll be asked how long` },
-  { value: 'perm', label: 'Permanent', description: 'Until you opt out' },
-  { value: 'off', label: 'Opt out' },
-];
-
 const text = (content) => new TextDisplayBuilder().setContent(content);
 
-/** One drop-down per item, each in its own row, with the item's name as the placeholder. */
-function menus(items, prefix, idOf, options) {
-  return items.map((item) =>
-    new ActionRowBuilder().addComponents(
-      new StringSelectMenuBuilder().setCustomId(`${prefix}:${idOf(item)}`).setPlaceholder(item.label).addOptions(options),
-    ),
-  );
-}
-
-function reliefPanel(positions, { optIn = false } = {}) {
-  const panel = new ContainerBuilder().setAccentColor(0x3498db).addTextDisplayComponents(text('## Controller Relief Notification'));
-  if (optIn) {
-    panel
-      .addTextDisplayComponents(
-        text('Get notified when controllers request relief or additional staffing.'),
-        text('**All on / off** turns on every position you are certified for, and off again on a second press.\n**Choose positions** lets you pick only some of them.'),
-        text(`-# Temporary lets you pick too, for ${MIN_HOURS}–${MAX_HOURS} hours.`),
-      )
-      .addActionRowComponents(
-        new ActionRowBuilder().addComponents(
-          new ButtonBuilder().setCustomId('relief:optin').setLabel('All on / off').setEmoji('🔔').setStyle(ButtonStyle.Primary),
-          new ButtonBuilder().setCustomId('relief:choose').setLabel('Choose positions').setEmoji('☑️').setStyle(ButtonStyle.Secondary),
-          new ButtonBuilder().setCustomId('relief:temp').setLabel('Temporary').setEmoji('⏱️').setStyle(ButtonStyle.Secondary),
-        ),
-      );
-  }
-  if (positions.length) {
-    panel
-      .addTextDisplayComponents(
-        text(optIn ? 'Or use the menus below to pick single positions.' : 'Use the menus below to opt in to receiving notifications when controllers request a break or additional staffing for specific positions.'),
-        text(`-# Pick Temporary (${MIN_HOURS}–${MAX_HOURS} hours) or Permanent for each position. Picking Temporary again sets a new time; Opt out stops.`),
-      )
-      .addActionRowComponents(...menus(positions, 'relief:role', (p) => p.roleId, RELIEF_OPTIONS));
-  }
-  return panel;
+function reliefPanel() {
+  return new ContainerBuilder()
+    .setAccentColor(0x3498db)
+    .addTextDisplayComponents(
+      text('## Controller Relief Notification'),
+      text('Get notified when controllers request relief or additional staffing.'),
+      text('**All on / off** turns on every position you are certified for, and off again on a second press.\n**Choose positions** lets you pick only some of them.'),
+      text(`-# Temporary lets you pick too, for ${MIN_HOURS}–${MAX_HOURS} hours.`),
+    )
+    .addActionRowComponents(
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId('relief:optin').setLabel('All on / off').setEmoji('🔔').setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId('relief:choose').setLabel('Choose positions').setEmoji('☑️').setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder().setCustomId('relief:temp').setLabel('Temporary').setEmoji('⏱️').setStyle(ButtonStyle.Secondary),
+      ),
+    );
 }
 
 const hoursInput = () =>
@@ -69,14 +44,6 @@ const hoursInput = () =>
     .setTextInputComponent(
       new TextInputBuilder().setCustomId('hours').setStyle(TextInputStyle.Short).setPlaceholder('e.g. 4').setMinLength(1).setMaxLength(2),
     );
-
-/** Asks how many hours a Temporary relief role should last. */
-function hoursModal(position) {
-  return new ModalBuilder()
-    .setCustomId(`relief:hours:${position.roleId}`)
-    .setTitle(`Temporary · ${position.label}`.slice(0, 45))
-    .addLabelComponents(hoursInput());
-}
 
 function certificationOptions(codes, chosen) {
   const picked = new Set(chosen);
@@ -368,7 +335,6 @@ module.exports = {
   MIN_HOURS,
   MAX_HOURS,
   reliefPanel,
-  hoursModal,
   allHoursModal,
   bookingAsk,
   claimMessages,
