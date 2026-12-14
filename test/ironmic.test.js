@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { pickTargets, resolveCallsigns, resolvePlaces, statsUrl, readStats, onlineCallsigns, monthStart, newCompetition, formatDuration, competitionEmbeds } = require('../src/ironmic');
+const { pickTargets, centerFacilityId, resolveCallsigns, resolvePlaces, statsUrl, readStats, onlineCallsigns, monthStart, newCompetition, formatDuration, competitionEmbeds } = require('../src/ironmic');
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -34,15 +34,30 @@ function zid() {
   return { facilities, positions };
 }
 
-test('pickTargets keeps the positions that have a facility, top-down', () => {
-  const keys = (choices) => pickTargets(choices).map((t) => t.key);
+test('pickTargets keeps the positions picked, top-down, with Center as True or False at the ARTCC', () => {
+  const keys = (choices) => pickTargets(choices, 'ZID').map((t) => t.key);
   assert.deepEqual(keys({ local: 'lex', approach: 'LEX' }), ['LEX:approach', 'LEX:local']);
-  assert.deepEqual(keys({ ground: 'IND', local: ' ', center: 'ind' }), ['IND:center', 'IND:ground']);
-  assert.deepEqual(keys({ ground: 'IND', local: 'SDF', approach: 'CVG', center: 'IND' }), ['IND:center', 'CVG:approach', 'SDF:local', 'IND:ground']);
+  assert.deepEqual(keys({ ground: 'IND', local: ' ', center: true }), ['ZID:center', 'IND:ground']);
+  assert.deepEqual(keys({ ground: 'IND', local: 'SDF', approach: 'CVG', center: true }), ['ZID:center', 'CVG:approach', 'SDF:local', 'IND:ground']);
+  assert.deepEqual(keys({ ground: 'IND', center: false }), ['IND:ground']);
+  assert.deepEqual(keys({ ground: 'IND', center: null }), ['IND:ground']);
+  assert.deepEqual(pickTargets({ center: true }, 'ZID'), [{ key: 'ZID:center', facilityId: 'ZID', position: 'center' }]);
+  assert.throws(() => pickTargets({ center: true }), /which center/);
+  assert.throws(() => pickTargets({ center: false }, 'ZID'), /at least one/);
   assert.deepEqual(pickTargets({ local: 'sdf' }), [{ key: 'SDF:local', facilityId: 'SDF', position: 'local' }]);
   assert.deepEqual(keys({ ground: 'IND', delivery: 'IND' }), ['IND:ground']); // delivery isn't offered
   assert.throws(() => pickTargets({ local: '', approach: null }), /at least one/);
   assert.throws(() => pickTargets({}), /at least one/);
+});
+
+test('Center is tracked at the ARTCC in the vNAS data: its callsigns and place come from there', () => {
+  const index = zid();
+  assert.equal(centerFacilityId(index), 'ZID');
+  assert.equal(centerFacilityId(null), null);
+  assert.deepEqual(resolveCallsigns(index, 'ZID', ['center']), { center: ['IND_CTR'] });
+  const { COMMAND } = require('../src/ironmicCommand');
+  const start = COMMAND.options.find((o) => o.name === 'start').options;
+  assert.deepEqual(start.map((o) => [o.name, o.type, Boolean(o.autocomplete)]), [['center', 5, false], ['approach', 3, true], ['local', 3, true], ['ground', 3, true], ['ping', 5, false]]);
 });
 
 test('resolveCallsigns: center from the ARTCC, approach from the TRACON over it, the rest its own', () => {

@@ -32,17 +32,25 @@ function facilityOf(key) {
   return key.includes(':') ? key.split(':')[0] : null;
 }
 
+/** The ARTCC in the vNAS ARTCC data, whose center positions Center tracks: 'ZID'. Null without the data. */
+function centerFacilityId(index) {
+  return [...(index?.facilities?.values() ?? [])].find((f) => f.positionType === 'Artcc')?.id ?? null;
+}
+
 /**
- * { local: 'sdf', ground: 'IND', approach: '' } -> the positions that have a facility, in POSITIONS order,
- * each as { key: 'SDF:local', facilityId: 'SDF', position: 'local' }.
- * Throws with a message staff can read when none is picked.
+ * { center: true, local: 'sdf', ground: 'IND', approach: '' } -> the positions picked, in POSITIONS order,
+ * each as { key: 'SDF:local', facilityId: 'SDF', position: 'local' }. Center is True or False, since it is
+ * always the ARTCC's (centerId); the others hold the facility to track them at.
+ * Throws with a message staff can read when none is picked, or Center is picked with no ARTCC known.
  */
-function pickTargets(choices) {
-  const picked = PICKABLE.filter((k) => String(choices?.[k] ?? '').trim()).map((position) => {
-    const facilityId = String(choices[position]).trim().toUpperCase();
+function pickTargets(choices, centerId = null) {
+  const wanted = (position) => (position === 'center' ? choices?.center === true : String(choices?.[position] ?? '').trim());
+  const picked = PICKABLE.filter(wanted).map((position) => {
+    const facilityId = position === 'center' ? centerId : String(choices[position]).trim().toUpperCase();
     return { key: `${facilityId}:${position}`, facilityId, position };
   });
-  if (!picked.length) throw new Error('Pick at least one position and give it a facility, e.g. `local:SDF`.');
+  if (!picked.length) throw new Error('Pick at least one position: `center:True`, or a facility for another, e.g. `local:SDF`.');
+  if (picked.some((t) => !t.facilityId)) throw new Error("I don't have the vNAS ARTCC data yet, so I can't tell which center to track. Try again in a minute, or check `ARTCC_IDS`.");
   return picked;
 }
 
@@ -294,6 +302,7 @@ module.exports = {
   POSITIONS,
   PICKABLE,
   pickTargets,
+  centerFacilityId,
   positionOf,
   facilityOf,
   resolveCallsigns,

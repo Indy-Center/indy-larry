@@ -13,7 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const { Events, MessageFlags } = require('discord.js');
 const { saveStateFile } = require('./stateFile');
-const { POSITIONS, PICKABLE, pickTargets, resolveCallsigns, resolvePlaces, fetchStats, readStats, onlineCallsigns, monthStart, newCompetition, competitionEmbeds } = require('./ironmic');
+const { POSITIONS, PICKABLE, pickTargets, centerFacilityId, resolveCallsigns, resolvePlaces, fetchStats, readStats, onlineCallsigns, monthStart, newCompetition, competitionEmbeds } = require('./ironmic');
 
 const FETCH_MS = 5 * 60_000; // how often to ask vNAS Stats for new totals
 
@@ -30,14 +30,13 @@ const COMMAND = {
       name: 'start',
       description: 'Start an Iron Mic and post its leaderboard',
       options: [
-        // One option per position (type 3 = string) holding the facility to track it at; fill in any combination.
-        ...PICKABLE.map((key) => ({
-          type: 3,
-          name: key,
-          description: `Facility to track ${POSITIONS[key].label} at, e.g. LEX`,
-          autocomplete: true,
-          max_length: 4,
-        })),
+        // One option per position; fill in any combination. Center is True/False (type 5), since it is always
+        // the ARTCC's. The others (type 3 = string) hold the facility to track them at.
+        ...PICKABLE.map((key) =>
+          key === 'center'
+            ? { type: 5, name: key, description: "Track Center (the ARTCC's center positions)" }
+            : { type: 3, name: key, description: `Facility to track ${POSITIONS[key].label} at, e.g. LEX`, autocomplete: true, max_length: 4 },
+        ),
         { type: 5, name: 'ping', description: 'Ping the Iron Mic role (default True); False for quiet updates' },
       ],
     },
@@ -219,21 +218,22 @@ class IronMic {
       return this.reply(interaction, 'Run this in another channel; my ping would land between the status embeds.');
     }
 
+    const index = this.config.facilityIndex?.();
     let targets;
     try {
-      targets = pickTargets(Object.fromEntries(PICKABLE.map((key) => [key, interaction.options.getString(key)])));
+      const choices = Object.fromEntries(PICKABLE.map((key) => [key, key === 'center' ? interaction.options.getBoolean(key) : interaction.options.getString(key)]));
+      targets = pickTargets(choices, centerFacilityId(index));
     } catch (err) {
       return this.reply(interaction, err.message);
     }
 
     const known = this.facilities();
     const nameOf = (id) => known.find((f) => f.id === id)?.name ?? null;
-    const unknown = [...new Set(targets.map((t) => t.facilityId))].filter((id) => !/^[A-Z0-9]{2,4}$/.test(id) || (known.length && !nameOf(id)));
+    const unknown = [...new Set(targets.filter((t) => t.position !== 'center').map((t) => t.facilityId))].filter((id) => !/^[A-Z0-9]{2,4}$/.test(id) || (known.length && !nameOf(id)));
     if (unknown.length) {
       return this.reply(interaction, `${unknown.map((id) => `**${id}**`).join(', ')} ${unknown.length === 1 ? "isn't a facility" : "aren't facilities"} I know. Pick from the list.`);
     }
 
-    const index = this.config.facilityIndex?.();
     const callsigns = {};
     const places = {};
     for (const { key, facilityId, position } of targets) {
