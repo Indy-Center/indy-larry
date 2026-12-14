@@ -398,10 +398,11 @@ async function remove(key) {
 /** Adds the aircraft-on-frequency embed to `wanted` and runs the busy-frequency alert. Never breaks the status board. */
 async function addTraffic(feed, facilities, wanted) {
   try {
-    const positions = listPositions(facilities);
-    if (!positions.length) return;
+    if (!listPositions(facilities).length) return;
+    const transceivers = await fetchTransceivers();
+    const positions = listPositions(facilities, transceivers);
     const atcCallsigns = new Set((feed.controllers ?? []).map((c) => c.vatsimData.callsign));
-    const counted = countAircraft(positions, await fetchTransceivers(), { atcCallsigns, radiusNm: trafficConfig.radiusNm });
+    const counted = countAircraft(positions, transceivers, { atcCallsigns, radiusNm: trafficConfig.radiusNm });
     wanted.set('__traffic__', trafficEmbed(counted));
     await notifications?.helpCheck((memory) => evaluateHelp(memory, counted, Date.now(), trafficConfig.help));
   } catch (err) {

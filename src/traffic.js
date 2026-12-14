@@ -47,18 +47,24 @@ const toKhz = (hz) => Math.round(hz / 1000);
 
 /**
  * Every frequency being worked, one entry per frequency: a controller's primary position and each
- * secondary position they are actively covering.
+ * secondary position they are actively covering. For a center, only another center sector the controller
+ * is transmitting on, on a second frequency, counts. A sector they have extended their own frequency over
+ * has no radio of theirs on its frequency, and their other secondary positions are displays mirroring a
+ * TRACON's airspace: no aircraft is on those frequencies with the center.
+ * @param {object[]} [transceivers]  Parsed transceivers-data.json, to see which frequencies a center is on
  * @param {object[]} facilities  groupByFacility() output
  * @returns {{ callsign: string, controllerCallsign: string, positionName: string, facilityType: string, area: string|null, frequency: number }[]}
  */
-function listPositions(facilities) {
+function listPositions(facilities, transceivers = null) {
+  const radios = transceivers && new Map(transceivers.map((t) => [t.callsign, new Set((t.transceivers ?? []).map((r) => toKhz(r.frequency)))]));
+  const working = (c, p) => /_CTR$/.test(p.callsign) && p.frequency !== c.frequency && (!radios || Boolean(radios.get(c.callsign)?.has(toKhz(p.frequency))));
   const out = [];
   for (const f of facilities) {
     for (const c of f.controllers) {
       const base = { controllerCallsign: c.callsign, facilityType: c.facilityType, area: AREA_BY_TYPE[c.facilityType] ?? null };
       const positions = [
         { callsign: c.callsign, positionName: c.positionName, frequency: c.frequency, shortName: c.shortName, radioName: c.radioName, airport: c.airport, displayFrequency: c.displayFrequency },
-        ...c.extraPositions,
+        ...(c.facilityType === 'Center' ? c.extraPositions.filter((p) => working(c, p)) : c.extraPositions),
       ];
       for (const p of positions) {
         if (!p.frequency || p.frequency === NO_FREQUENCY_HZ || toKhz(p.frequency) === GUARD_KHZ) continue;
