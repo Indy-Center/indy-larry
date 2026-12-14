@@ -1,9 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseRoles, parseAreas, reliefAction, expiredGrants, isPanelMessage } = require('../src/notify');
-const { reliefPanel, hoursModal, allHoursModal, bookingAsk, claimMessages, choiceModal, parseHours, parseZulu, zuluNow,requestPanel, ironMicPanel, requestModal, requestAlert, reliefPing, alertStatus } = require('../src/panels');
+const { parseRoles, parseAreas, expiredGrants, isPanelMessage } = require('../src/notify');
+const { reliefPanel, allHoursModal, bookingAsk, claimMessages, choiceModal, parseHours, parseZulu, zuluNow,requestPanel, ironMicPanel, requestModal, requestAlert, reliefPing, alertStatus } = require('../src/panels');
 
-const positions = parseRoles('S Ground:1, A Ground:2, S Local:3, A Local:4, T Radar:5, E Radar:6');
 const areas = parseAreas({ CAB_ROLES: 'S-GC:1,A-GC:2,S-LC:3,A-LC:4', TRACON_ROLES: 'T-RC:5', ENROUTE_ROLES: 'E-RC:6' });
 
 test('parseAreas keeps the areas that have roles, in order', () => {
@@ -13,30 +12,13 @@ test('parseAreas keeps the areas that have roles, in order', () => {
 });
 
 test('parseRoles reads label:roleId pairs', () => {
-  assert.deepEqual(positions[0], { label: 'S Ground', roleId: '1' });
-  assert.equal(positions.length, 6);
-  assert.deepEqual(parseRoles(''), []);
-  assert.deepEqual(parseRoles(undefined), []);
-  assert.throws(() => parseRoles('S Ground'), /S Ground/);
-  assert.throws(() => parseRoles('S Ground:abc'), /S Ground:abc/);
-});
-
-test('reliefAction adds, changes and removes', () => {
-  assert.equal(reliefAction(false, undefined, 'temp'), 'add');
-  assert.equal(reliefAction(false, { duration: 'perm' }, 'perm'), 'add'); // role was taken off by hand
-  // Permanent: Temporary switches to timed, Permanent again opts out.
-  assert.equal(reliefAction(true, { duration: 'perm' }, 'temp'), 'change');
-  assert.equal(reliefAction(true, { duration: 'perm' }, 'perm'), 'remove');
-  // Temporary: Temporary again sets a new time, Permanent switches to it.
-  assert.equal(reliefAction(true, { duration: 'temp' }, 'temp'), 'change');
-  assert.equal(reliefAction(true, { duration: 'temp' }, 'perm'), 'change');
-  assert.equal(reliefAction(true, { duration: '3' }, 'perm'), 'change'); // saved before custom hours
-  // A role with no record counts as permanent.
-  assert.equal(reliefAction(true, undefined, 'perm'), 'remove');
-  assert.equal(reliefAction(true, undefined, 'temp'), 'change');
-  // Opt out removes the role, or does nothing if there isn't one.
-  assert.equal(reliefAction(true, { duration: 'temp' }, 'off'), 'remove');
-  assert.equal(reliefAction(false, undefined, 'off'), 'none');
+  const roles = parseRoles('S-GC:1, A-GC:2, T2-CTR:7', 'CERTIFICATION_ROLES');
+  assert.deepEqual(roles[0], { label: 'S-GC', roleId: '1' });
+  assert.deepEqual(roles.map((r) => r.label), ['S-GC', 'A-GC', 'T2-CTR']);
+  assert.deepEqual(parseRoles('', 'CAB_ROLES'), []);
+  assert.deepEqual(parseRoles(undefined, 'CAB_ROLES'), []);
+  assert.throws(() => parseRoles('S-GC', 'CAB_ROLES'), /CAB_ROLES entry "S-GC"/);
+  assert.throws(() => parseRoles('S-GC:abc', 'CAB_ROLES'), /S-GC:abc/);
 });
 
 test('parseHours takes whole hours from 1 to 24', () => {
@@ -56,14 +38,7 @@ test('expiredGrants skips permanent and future grants', () => {
 });
 
 test('panels and modals pass discord.js validation', () => {
-  for (const panel of [reliefPanel(positions), requestPanel(), ironMicPanel()]) panel.toJSON();
-  // One menu per position, named after it, with Temporary, Permanent and Opt out.
-  const rows = reliefPanel(positions).toJSON().components.filter((c) => c.type === 1);
-  assert.deepEqual(rows.map((r) => r.components[0].placeholder), positions.map((p) => p.label));
-  assert.deepEqual(rows[0].components[0].options.map((o) => o.value), ['temp', 'perm', 'off']);
-  const hours = hoursModal(positions[0]).toJSON();
-  assert.equal(hours.custom_id, 'relief:hours:1');
-  assert.equal(hours.components[0].component.custom_id, 'hours');
+  for (const panel of [reliefPanel(), requestPanel(), ironMicPanel()]) panel.toJSON();
   const requestRows = requestPanel().toJSON().components.filter((c) => c.type === 1);
   assert.deepEqual(requestRows.map((r) => r.components.map((c) => c.custom_id)), [['request:break', 'request:staffing']]);
 });
@@ -92,9 +67,12 @@ test('a request from someone online takes the position from their session or a l
   assert.equal(requestModal('staffing', { session, options: [] }).toJSON().custom_id, 'request:modal:staffing');
 });
 
-test('the relief panel offers Opt in and Temporary when there are alert roles', () => {
-  const rows = reliefPanel(positions, { optIn: true }).toJSON().components.filter((c) => c.type === 1);
+test('the relief panel is the three buttons, with no per-position menus', () => {
+  const panel = reliefPanel().toJSON();
+  const rows = panel.components.filter((c) => c.type === 1);
+  assert.equal(rows.length, 1);
   assert.deepEqual(rows[0].components.map((c) => c.custom_id), ['relief:optin', 'relief:choose', 'relief:temp']);
+  assert.ok(isPanelMessage([panel]));
   const choose = choiceModal(['S-GC', 'A-GC', 'S-LC'], ['A-GC']).toJSON();
   assert.equal(choose.custom_id, 'relief:pick');
   const picker = choose.components[0].component;
@@ -102,10 +80,7 @@ test('the relief panel offers Opt in and Temporary when there are alert roles', 
   assert.deepEqual(picker.options.map((o) => [o.value, Boolean(o.default)]), [['S-GC', false], ['A-GC', true], ['S-LC', false]]);
   assert.deepEqual(picker.options.map((o) => o.description), ['Simple Ground Control', 'Advanced Ground Control', 'Simple Local Control']);
   assert.equal(choose.components[0].label, 'Notify me for these certifications');
-  assert.deepEqual(rows.slice(1).map((r) => r.components[0].placeholder), positions.map((p) => p.label));
-  const alone = reliefPanel([], { optIn: true }).toJSON();
-  assert.equal(alone.components.filter((c) => c.type === 1).length, 1);
-  assert.ok(isPanelMessage([alone]));
+
   const hours = allHoursModal(['S-GC', 'A-GC']).toJSON();
   assert.equal(hours.custom_id, 'relief:allhours');
   assert.deepEqual(hours.components.map((c) => c.component.custom_id), ['hours', 'codes']);
@@ -201,7 +176,7 @@ test('alertStatus expires only open alerts past their time', () => {
 
 test('isPanelMessage matches the panels but not request alerts', () => {
   const json = (components) => components.map((c) => c.toJSON());
-  for (const panel of [reliefPanel(positions), requestPanel(), ironMicPanel()]) assert.ok(isPanelMessage(json([panel])));
+  for (const panel of [reliefPanel(), requestPanel(), ironMicPanel()]) assert.ok(isPanelMessage(json([panel])));
   assert.equal(isPanelMessage(json(requestAlert(record()).components)), false);
   assert.equal(isPanelMessage([]), false);
 });

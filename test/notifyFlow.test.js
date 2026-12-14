@@ -24,7 +24,7 @@ function setup({ discordIdOf = async () => null, cidOf = async () => null } = {}
     users: { fetch: async (id) => ({ send: async (message) => (dms.push([id, message]), { id: `d${dms.length}` }) }) },
   };
   const stateFile = path.join(os.tmpdir(), `larry-flow-${process.pid}-${Math.random().toString(36).slice(2)}.json`);
-  const notify = new Notifications(client, { areas: parseAreas({ CAB_ROLES: 'S-GC:1,A-GC:2' }), positions: [], stateFile, discordIdOf, cidOf, certRoles: new Map() });
+  const notify = new Notifications(client, { areas: parseAreas({ CAB_ROLES: 'S-GC:1,A-GC:2' }), stateFile, discordIdOf, cidOf, certRoles: new Map() });
   notify.alertChannel = channel;
   notify.channel = { id: 'panel', guild: { id: 'g' } };
   notify.rolesForPosition = () => ['1'];

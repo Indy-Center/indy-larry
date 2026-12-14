@@ -6,7 +6,6 @@ const {
   MIN_HOURS,
   MAX_HOURS,
   reliefPanel,
-  hoursModal,
   allHoursModal,
   bookingAsk,
   claimMessages,
@@ -38,10 +37,10 @@ const REQUEST_AREAS = [
 ];
 
 /**
- * "S Ground:123, A Ground:456" -> [{ label: 'S Ground', roleId: '123' }, ...].
- * The label is what the menu or form shows; the ID is the role it hands out or pings.
+ * "S-GC:123, A-GC:456" -> [{ label: 'S-GC', roleId: '123' }, ...].
+ * The label is the credential code; the ID is the role it hands out or pings.
  */
-function parseRoles(value, setting = 'RELIEF_ROLES') {
+function parseRoles(value, setting) {
   return (value || '')
     .split(',')
     .map((s) => s.trim())
@@ -50,25 +49,9 @@ function parseRoles(value, setting = 'RELIEF_ROLES') {
       const i = entry.lastIndexOf(':');
       const label = entry.slice(0, i).trim();
       const roleId = entry.slice(i + 1).trim();
-      if (i < 1 || !label || !/^\d+$/.test(roleId)) throw new Error(`${setting} entry "${entry}" should look like "S Ground:123456789"`);
+      if (i < 1 || !label || !/^\d+$/.test(roleId)) throw new Error(`${setting} entry "${entry}" should look like "S-GC:123456789"`);
       return { label, roleId };
     });
-}
-
-/**
- * What picking an option in a relief position's menu does.
- * Temporary always sets a new time. Permanent when you already have it opts out, as does "Opt out".
- * A role with no record (e.g. added by hand) counts as permanent.
- * @param {boolean} hasRole
- * @param {{ duration: string }|undefined} grant the stored assignment, if any
- * @param {'temp'|'perm'|'off'} choice the option picked
- * @returns {'add'|'change'|'remove'|'none'}
- */
-function reliefAction(hasRole, grant, choice) {
-  if (choice === 'off') return hasRole ? 'remove' : 'none';
-  if (!hasRole) return 'add';
-  if (choice === 'perm') return (grant?.duration ?? 'perm') === 'perm' ? 'remove' : 'change';
-  return 'change';
 }
 
 /** The request areas that have roles set, each with its parsed roles. */
@@ -97,7 +80,7 @@ const unix = (ms) => Math.floor(ms / 1000);
 class Notifications {
   /**
    * @param {import('discord.js').Client} client
-   * @param {{ panelChannelId: string, alertChannelId: string, positions: {label: string, roleId: string}[], areas: {key: string, label: string, roles: {label: string, roleId: string}[]}[], ironMicRoleId?: string, helpRoleId?: string, expireMinutes?: number, stateFile: string }} config
+   * @param {{ panelChannelId: string, alertChannelId: string, areas: {key: string, label: string, roles: {label: string, roleId: string}[]}[], ironMicRoleId?: string, helpRoleId?: string, expireMinutes?: number, stateFile: string }} config
    */
   constructor(client, config) {
     this.client = client;
@@ -139,12 +122,12 @@ class Notifications {
     );
     await this.sweep();
     setInterval(() => this.sweep(), SWEEP_MS);
-    const { positions, areas, ironMicRoleId, helpRoleId } = this.config;
+    const { areas, ironMicRoleId, helpRoleId } = this.config;
     const shown = [
       ironMicRoleId ? 'Iron Mic' : null,
       helpRoleId ? 'Busy frequency' : null,
       areas.length ? `Relief/Staffing requests (${areas.map((a) => `${a.label}: ${a.roles.map((r) => r.label).join(', ')}`).join('; ')})` : null,
-      positions.length ? `Relief (${positions.map((p) => p.label).join(', ')})` : null,
+      this.alertRoles.size ? 'Relief notifications' : null,
     ].filter(Boolean);
     console.log(`Notification panels ready in #${this.channel.name}: ${shown.join(' | ') || 'none'}.`);
     if (!areas.length) console.log('No Relief/Staffing request panel: CAB_ROLES, TRACON_ROLES and ENROUTE_ROLES are all unset.');
@@ -152,17 +135,13 @@ class Notifications {
 
   /** Top to bottom. Relief goes last, since the mobile app opens a channel at its newest message. */
   panels() {
-    const { positions, areas, ironMicRoleId, helpRoleId } = this.config;
+    const { areas, ironMicRoleId, helpRoleId } = this.config;
     const list = [];
     if (ironMicRoleId) list.push(ironMicPanel());
     if (helpRoleId) list.push(helpAlertPanel());
     if (areas.length) list.push(requestPanel());
-    if (positions.length || this.alertRoles.size) list.push(this.reliefPanel());
+    if (this.alertRoles.size) list.push(reliefPanel());
     return list;
-  }
-
-  reliefPanel() {
-    return reliefPanel(this.config.positions, { optIn: this.alertRoles.size > 0 });
   }
 
   /** Edit the panels in place; if any is missing (or the layout changed shape), repost all of them in order. */
@@ -209,10 +188,6 @@ class Notifications {
     if (removed) console.log(`Removed ${removed} stray panel(s); another copy of the bot may be running.`);
   }
 
-  position(roleId) {
-    return this.config.positions.find((p) => p.roleId === roleId);
-  }
-
   area(key) {
     return this.config.areas.find((a) => a.key === key);
   }
@@ -224,8 +199,6 @@ class Notifications {
     if (scope === 'signoff' && !interaction.guildId) return this.answerBooking(interaction, kind);
     if (interaction.guildId !== this.channel.guild.id) return;
 
-    if (scope === 'relief' && kind === 'role') return this.pickRelief(interaction, rest[0]);
-    if (scope === 'relief' && kind === 'hours') return this.submitHours(interaction, rest[0]);
     if (scope === 'relief' && kind === 'optin') return this.optIn(interaction);
     if (scope === 'relief' && kind === 'choose') return this.chooseRelief(interaction);
     if (scope === 'relief' && kind === 'pick') return this.pickCertifications(interaction);
@@ -259,65 +232,6 @@ class Notifications {
     const index = this.config.positionIndex?.() ?? null;
     const options = type === 'staffing' && session ? staffingOptionsFor(index, session, this.online()) : [];
     return interaction.showModal(requestModal(type, { session, options }));
-  }
-
-  /**
-   * Redraw the panel the interaction came from. A menu keeps showing what was picked until the
-   * message is redrawn, and picking the same option again doesn't fire, so this clears it.
-   */
-  resetPanel(interaction, panel) {
-    return interaction.update({ components: [panel] });
-  }
-
-  /** A pick in a relief position's menu. Temporary asks how long first; the rest apply straight away. */
-  async pickRelief(interaction, roleId) {
-    const position = this.position(roleId);
-    if (!position) return this.reply(interaction, 'That position is no longer set up.');
-    const choice = interaction.values[0];
-    // Showing the form has to be the first response, so the menu is reset when the form is sent.
-    if (choice === 'temp') return interaction.showModal(hoursModal(position));
-    await this.resetPanel(interaction, this.reliefPanel());
-    return this.applyRelief(interaction, position, choice);
-  }
-
-  async submitHours(interaction, roleId) {
-    const position = this.position(roleId);
-    if (!position) return this.reply(interaction, 'That position is no longer set up.');
-    if (interaction.isFromMessage()) await this.resetPanel(interaction, this.reliefPanel());
-    const hours = parseHours(interaction.fields.getTextInputValue('hours'));
-    if (!hours) return this.reply(interaction, `Enter a whole number of hours from ${MIN_HOURS} to ${MAX_HOURS}.`);
-    return this.applyRelief(interaction, position, 'temp', hours);
-  }
-
-  /**
-   * @param {'temp'|'perm'|'off'} choice
-   * @param {number} [hours] for Temporary
-   */
-  async applyRelief(interaction, position, choice, hours) {
-    const { roleId } = position;
-    const member = interaction.member;
-    const key = `${member.id}:${roleId}`;
-    const hasRole = member.roles.cache.has(roleId);
-    const action = reliefAction(hasRole, this.state.grants[key], choice);
-
-    if (action === 'none') return this.reply(interaction, `You weren't getting **${position.label}** notifications.`);
-    if (action === 'remove') {
-      await member.roles.remove(roleId, 'Relief notifications: opted out');
-      delete this.state.grants[key];
-      this.save();
-      return this.reply(interaction, `🔕 You'll no longer get **${position.label}** notifications.`);
-    }
-
-    if (!hasRole) await member.roles.add(roleId, `Relief notifications: ${choice === 'temp' ? `${hours}h` : 'permanent'}`);
-    const expiresAt = choice === 'temp' ? Date.now() + hours * HOUR : null;
-    this.state.grants[key] = { userId: member.id, roleId, duration: choice, hours: hours ?? null, expiresAt };
-    this.save();
-
-    const until = expiresAt
-      ? `until <t:${unix(expiresAt)}:t> (<t:${unix(expiresAt)}:R>)`
-      : `permanently. Pick Opt out on **${position.label}** to stop`;
-    const verb = action === 'change' ? 'now get' : 'get';
-    return this.reply(interaction, `🔔 You'll ${verb} **${position.label}** notifications ${until}.`);
   }
 
   certifications(member) {
@@ -844,4 +758,4 @@ class Notifications {
   }
 }
 
-module.exports = { Notifications, parseRoles, parseAreas, reliefAction, expiredGrants, isPanelMessage };
+module.exports = { Notifications, parseRoles, parseAreas, expiredGrants, isPanelMessage };

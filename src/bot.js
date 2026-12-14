@@ -43,7 +43,6 @@ if (!config.token || !config.channelId) {
 const notifyConfig = {
   panelChannelId: process.env.PANEL_CHANNEL_ID,
   alertChannelId: process.env.ALERT_CHANNEL_ID || process.env.PANEL_CHANNEL_ID,
-  positions: parseRoles(process.env.RELIEF_ROLES),
   areas: parseAreas(process.env),
   certRoles: new Map(parseRoles(process.env.CERTIFICATION_ROLES, 'CERTIFICATION_ROLES').map((r) => [r.roleId, r.label.toUpperCase()])),
   ironMicRoleId: process.env.IRON_MIC_ROLE_ID,

@@ -232,7 +232,6 @@ jobs:
           ENV_OFFLINE_MINUTES: ${{ secrets.ENV_OFFLINE_MINUTES || vars.ENV_OFFLINE_MINUTES }}
           ENV_PANEL_CHANNEL_ID: ${{ secrets.ENV_PANEL_CHANNEL_ID || vars.ENV_PANEL_CHANNEL_ID }}
           ENV_ALERT_CHANNEL_ID: ${{ secrets.ENV_ALERT_CHANNEL_ID || vars.ENV_ALERT_CHANNEL_ID }}
-          ENV_RELIEF_ROLES: ${{ secrets.ENV_RELIEF_ROLES || vars.ENV_RELIEF_ROLES }}
           ENV_CAB_ROLES: ${{ secrets.ENV_CAB_ROLES || vars.ENV_CAB_ROLES }}
           ENV_TRACON_ROLES: ${{ secrets.ENV_TRACON_ROLES || vars.ENV_TRACON_ROLES }}
           ENV_ENROUTE_ROLES: ${{ secrets.ENV_ENROUTE_ROLES || vars.ENV_ENROUTE_ROLES }}
