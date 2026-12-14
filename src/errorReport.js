@@ -1,4 +1,4 @@
-// Larry reports his own errors to a Discord channel (ERROR_CHANNEL_ID, #larry-errors). With it blank, nothing is sent.
+// Larry reports his own errors to a Discord channel (ERROR_CHANNEL_ID, set from ENV_ERROR_CHANNEL_ID). With it blank, nothing is sent.
 //
 // Required by bot.js before anything else, so a failure while starting up is reported too. Reports go straight to
 // Discord's REST API with the bot token rather than through the discord.js client, so they still go out before login

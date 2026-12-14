@@ -45,7 +45,7 @@ export type SendEnv = {
   GUILD_ID?: string;
   /** Categories callers may create channels under and post into by ID, as name:categoryId like SEND_CHANNELS. */
   CHANNEL_CATEGORIES?: string;
-  /** Where the Worker reports its errors (errors.ts), the same #larry-errors channel the VPS bot uses. Unset sends nothing. */
+  /** Where the Worker reports its errors (errors.ts), the same ENV_ERROR_CHANNEL_ID channel the VPS bot uses. Unset sends nothing. */
   ERROR_CHANNEL_ID?: string;
   /** The deployed commit, shown on error reports. */
   RELEASE?: string;
