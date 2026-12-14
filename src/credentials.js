@@ -204,4 +204,4 @@ function bookedAfter(bookings, controller, at) {
   );
 }
 
-module.exports = { MAX_OPTIONS, CREDENTIAL_NAMES, positionLabels, alertRolesByCode, certificationsOf, heldCodes, optInAction, alertRolesFor, meetsRequirements, requirementsText, areaKeyFor, isStaffable, sessionFor, staffingOptions, onlinePositions, sessionPosition, staffingOptionsFor, signoffsDue, signoffDone, bookedAfter };
+module.exports = { MAX_OPTIONS, CREDENTIAL_NAMES, positionLabels, alertRolesByCode, certificationsOf, heldCodes, optInAction, alertRolesFor, meetsRequirements, requirementsText, areaKeyFor, isStaffable, sessionFor, staffingOptions, onlinePositions, sessionPosition, staffingOptionsFor, signoffsDue, signoffDone, signoffKey, bookedAfter };

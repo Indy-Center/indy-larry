@@ -22,7 +22,7 @@ const {
   requestAlert, reliefPing,
   alertStatus,
 } = require('./panels');
-const { alertRolesByCode, certificationsOf, heldCodes, optInAction, alertRolesFor, meetsRequirements, requirementsText, areaKeyFor, signoffsDue, signoffDone, bookedAfter, sessionFor, staffingOptionsFor, positionLabels } = require('./credentials');
+const { alertRolesByCode, certificationsOf, heldCodes, optInAction, alertRolesFor, meetsRequirements, requirementsText, areaKeyFor, signoffsDue, signoffDone, signoffKey, bookedAfter, sessionFor, staffingOptionsFor, positionLabels } = require('./credentials');
 const { resolvePosition } = require('./names');
 
 const MINUTE = 60_000;
@@ -478,9 +478,10 @@ class Notifications {
   }
 
   async postSignoff(leaving, now = Date.now()) {
-    const open = Object.values(this.state.alerts).some(
+    const open = Object.values(this.state.alerts).find(
       (a) => (a.type === 'break' || a.type === 'signoff') && a.fields.position.trim().toUpperCase() === leaving.callsign.toUpperCase(),
     );
+    if (open?.type === 'break' && leaving.source === 'info' && leaving.key) open.heldSignoff = leaving.key;
     const roleIds = open ? null : this.rolesForPosition({ callsign: leaving.callsign, positionId: leaving.positionId }) ?? this.rolesForPosition({ callsign: leaving.defaultCallsign });
     if (!roleIds) return 'skipped';
     const alert = {
@@ -514,6 +515,7 @@ class Notifications {
       positionId: c.positionId ?? null,
       defaultCallsign: c.defaultCallsign ?? null,
       name: c.shortName ?? null,
+      key: signoffKey(c),
       source: c.relief.source,
       controller: this.config.showNames === false ? String(c.cid) : c.name || String(c.cid),
       at: +c.relief.at,
@@ -576,6 +578,7 @@ class Notifications {
         continue;
       }
       delete this.state.alerts[messageId];
+      delete this.state.signoffs[signoffKey(c)];
       await this.editAlert(messageId, alert, { ...alert, status: 'cancelled' });
       if (alert.claimedBy) await this.dm(alert.claimedBy, `**${alert.fields.name ?? alert.fields.position}** no longer needs relief: the controller is staying on.`);
     }
@@ -701,6 +704,10 @@ class Notifications {
     if (!alert) return;
     const userId = interaction.user.id;
     if (alert.userId === userId) return this.reply(interaction, "You can't claim your own request.");
+    if (!alert.userId && alert.cid && alert.status !== 'claimed') {
+      const cid = await this.config.cidOf?.(userId).catch(() => null);
+      if (cid && String(cid) === String(alert.cid)) return this.reply(interaction, "You can't claim your own request.");
+    }
     if (alert.status === 'claimed' && alert.claimedBy !== userId) return this.reply(interaction, `<@${alert.claimedBy}> already has this.`);
 
     const unclaim = alert.status === 'claimed';
@@ -748,6 +755,7 @@ class Notifications {
     if (!alert) return;
     if (alert.userId !== interaction.user.id) return this.reply(interaction, alert.userId ? `Only <@${alert.userId}> can cancel this.` : 'Only the controller can cancel this.');
     delete this.state.alerts[interaction.message.id];
+    if (alert.heldSignoff) delete this.state.signoffs[alert.heldSignoff];
     this.save();
     return interaction.update(requestAlert({ ...alert, status: 'cancelled' }));
   }
