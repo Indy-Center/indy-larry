@@ -47,7 +47,8 @@ const toKhz = (hz) => Math.round(hz / 1000);
 
 /**
  * Every frequency being worked, one entry per frequency: a controller's primary position and each
- * secondary position they are actively covering.
+ * secondary position they are actively covering. A center's secondary positions are left out: they are
+ * displays mirroring a TRACON's airspace, and no aircraft is on those frequencies with the center.
  * @param {object[]} facilities  groupByFacility() output
  * @returns {{ callsign: string, controllerCallsign: string, positionName: string, facilityType: string, area: string|null, frequency: number }[]}
  */
@@ -58,7 +59,7 @@ function listPositions(facilities) {
       const base = { controllerCallsign: c.callsign, facilityType: c.facilityType, area: AREA_BY_TYPE[c.facilityType] ?? null };
       const positions = [
         { callsign: c.callsign, positionName: c.positionName, frequency: c.frequency, shortName: c.shortName, radioName: c.radioName, airport: c.airport, displayFrequency: c.displayFrequency },
-        ...c.extraPositions,
+        ...(c.facilityType === 'Center' ? [] : c.extraPositions),
       ];
       for (const p of positions) {
         if (!p.frequency || p.frequency === NO_FREQUENCY_HZ || toKhz(p.frequency) === GUARD_KHZ) continue;

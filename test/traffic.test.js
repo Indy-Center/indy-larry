@@ -43,6 +43,14 @@ test('listPositions: primary and secondary frequencies, skipping guard and place
   assert.equal(list[1].controllerCallsign, 'IND_TWR');
 });
 
+test("listPositions: a center's secondary positions are displays, not frequencies being worked", () => {
+  const mirrored = [{ callsign: 'IND_E_APP', positionName: 'Indianapolis Approach', frequency: 124_650_000 }];
+  const center = controller({ callsign: 'IND_83_CTR', facilityType: 'Center', positionName: 'Falmouth 83', frequency: 128_225_000, extraPositions: mirrored });
+  assert.deepEqual(listPositions(facility(center)).map((p) => p.callsign), ['IND_83_CTR']);
+  const approach = controller({ callsign: 'CVG_W_APP', facilityType: 'ApproachDeparture', frequency: 119_700_000, extraPositions: mirrored });
+  assert.deepEqual(listPositions(facility(approach)).map((p) => p.callsign), ['CVG_W_APP', 'IND_E_APP']);
+});
+
 test('listPositions: maps facility types to areas', () => {
   const areas = listPositions(
     facility(
