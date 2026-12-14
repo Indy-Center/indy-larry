@@ -295,6 +295,21 @@ test('after the booking ends, the remarks show again, or nothing without any', (
   assert.equal(bare.entry.status, 'online');
 });
 
+test('a controller on one position still shows as booked for another', () => {
+  const now = new Date('2026-09-27T20:00:00Z');
+  const booking = (cid, callsign, startH, endH) => ({
+    key: 'ZID:IND', facilityName: 'IND ATCT/TRACON', positionType: 'Tracon', callsign, cid, type: 'booking',
+    start: new Date(+now + startH * 3600_000), end: new Date(+now + endH * 3600_000),
+  });
+  const upcoming = (bookings) => {
+    const feed = { controllers: [controller('1', 'IND_N_APP', 'ApproachDeparture')] };
+    return new StatusBoard().update(groupByFacility(feed), bookings, now)[0].upcoming.map((b) => b.callsign);
+  };
+  assert.deepEqual(upcoming([booking('1', 'IND_E_TWR', 1, 2)]), ['IND_E_TWR']);
+  assert.deepEqual(upcoming([booking('1', 'IND_APP', -1, 1)]), []);
+  assert.deepEqual(upcoming([booking('1', 'IND_S_APP', 1, 2)]), []);
+});
+
 test('a staffed facility lists upcoming bookings, but not its controllers\' own', () => {
   const { statusEmbed } = require('../src/embeds');
   const now = new Date('2026-09-27T20:00:00Z');
