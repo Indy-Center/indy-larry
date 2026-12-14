@@ -38,7 +38,7 @@ jobs:
       # Roles and channels (README, Roles and channels). Left unset, those methods refuse every call.
       GUILD_ID: ${{ vars.ENV_GUILD_ID }}
       CHANNEL_CATEGORIES: ${{ vars.ENV_CHANNEL_CATEGORIES }}
-      # Where the Worker reports its errors: #larry-errors, the channel the VPS bot reports to. Blank sends nothing.
+      # Where the Worker reports its errors: ENV_ERROR_CHANNEL_ID, the channel the VPS bot reports to. Blank sends nothing.
       ERROR_CHANNEL_ID: ${{ secrets.ENV_ERROR_CHANNEL_ID || vars.ENV_ERROR_CHANNEL_ID }}
       RELEASE: ${{ github.sha }}
       # The role sync's client at identity (README, Role sync): the ID is a var, the secret a Worker secret.

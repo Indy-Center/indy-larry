@@ -6,7 +6,7 @@ const TIMEOUT_MS = 15_000;
 /**
  * Like fetch, but gives up after `timeoutMs`, counting the time to read the body too. The body is read here, so the
  * result has `ok`, `status` and a `json()` like a Response. A timeout is logged with console.error (so it's reported
- * in #larry-errors) and thrown, so the caller handles it like any other failed request.
+ * in ENV_ERROR_CHANNEL_ID) and thrown, so the caller handles it like any other failed request.
  */
 async function timedFetch(url, init = {}, { timeoutMs = TIMEOUT_MS, fetchImpl = globalThis.fetch, log = console.error } = {}) {
   const controller = new AbortController();
