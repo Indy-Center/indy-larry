@@ -89,15 +89,17 @@ class StatusBoard {
 
   /**
    * Bookings at an online facility within the planned window, so a staffed facility still shows
-   * who's coming next. Leaves out bookings by anyone already on the facility (their own booking),
-   * and bookings for a position someone is working now (its "Booked until" line covers those).
+   * who's coming next. Leaves out a controller's own booking for the kind of position they are on now
+   * (IND_E_TWR for a booked IND_TWR), and bookings for a position someone is working now (its
+   * "Booked until" line covers those). Their booking for another position, like Tower while on Approach, stays.
    */
   upcomingBookings(f, bookings, now) {
-    const onNow = new Set(f.controllers.map((c) => String(c.cid)));
+    const suffix = (callsign) => String(callsign).split('_').pop();
+    const working = new Set(f.controllers.map((c) => `${c.cid}:${suffix(c.defaultCallsign ?? c.callsign)}`));
     const staffed = new Set(f.controllers.map((c) => c.defaultCallsign ?? c.callsign));
     return bookings
       .filter(
-        (b) => b.key === f.key && !onNow.has(b.cid) && !staffed.has(b.callsign) && b.end > now && b.start - now <= this.plannedMs,
+        (b) => b.key === f.key && !working.has(`${b.cid}:${suffix(b.callsign)}`) && !staffed.has(b.callsign) && b.end > now && b.start - now <= this.plannedMs,
       )
       .sort((a, b) => a.start - b.start || a.callsign.localeCompare(b.callsign));
   }

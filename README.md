@@ -13,7 +13,7 @@ One embed per facility (e.g. "Indianapolis ATCT/TRACON is online"), listing each
 - 🔵 **Planned**: nobody's on yet, but a VATSIM ATC booking starts within `PLANNED_HOURS` (default 3).
 - 🔴 **Offline**: the facility just closed. The embed is removed after `OFFLINE_MINUTES` (default 30).
 
-An online or closing embed also lists **Upcoming** bookings at that facility within `PLANNED_HOURS`, so a booking at a staffed facility isn't hidden until the current controller leaves. Bookings by someone already on the facility are left out, since that's the booking they're working, and so are bookings for a position someone is working now, since its **Booked until** line already covers them.
+An online or closing embed also lists **Upcoming** bookings at that facility within `PLANNED_HOURS`, so a booking at a staffed facility isn't hidden until the current controller leaves. A controller's own booking for the kind of position they are on now is left out, since that's the booking they're working (`IND_TWR` while on `IND_E_TWR`), and so are bookings for a position someone is working now, since its **Booked until** line already covers them. Their booking for a different position still shows, like a Tower booking while they are on Approach.
 
 ### SOP: "Online until"
 
