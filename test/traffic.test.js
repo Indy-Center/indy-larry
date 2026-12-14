@@ -43,11 +43,27 @@ test('listPositions: primary and secondary frequencies, skipping guard and place
   assert.equal(list[1].controllerCallsign, 'IND_TWR');
 });
 
-test("listPositions: a center's secondary positions are displays, not frequencies being worked", () => {
-  const mirrored = [{ callsign: 'IND_E_APP', positionName: 'Indianapolis Approach', frequency: 124_650_000 }];
-  const center = controller({ callsign: 'IND_83_CTR', facilityType: 'Center', positionName: 'Falmouth 83', frequency: 128_225_000, extraPositions: mirrored });
-  assert.deepEqual(listPositions(facility(center)).map((p) => p.callsign), ['IND_83_CTR']);
-  const approach = controller({ callsign: 'CVG_W_APP', facilityType: 'ApproachDeparture', frequency: 119_700_000, extraPositions: mirrored });
+test("listPositions: a center keeps a second center sector on its own frequency, and drops its mirrored displays", () => {
+  const mirrored = { callsign: 'IND_E_APP', positionName: 'Indianapolis Approach', frequency: 124_650_000 };
+  const second = { callsign: 'IND_82_CTR', positionName: 'Nabb 82', frequency: 132_775_000 };
+  const combined = { callsign: 'IND_84_CTR', positionName: 'London 84', frequency: 128_225_000 };
+  const center = (extraPositions) => controller({ callsign: 'IND_83_CTR', facilityType: 'Center', positionName: 'Falmouth 83', frequency: 128_225_000, extraPositions });
+
+  assert.deepEqual(listPositions(facility(center([mirrored]))).map((p) => p.callsign), ['IND_83_CTR']);
+  const covering = listPositions(facility(center([mirrored, second])));
+  assert.deepEqual(covering.map((p) => [p.callsign, p.frequency, p.controllerCallsign, p.area]), [
+    ['IND_83_CTR', 128_225_000, 'IND_83_CTR', 'enroute'],
+    ['IND_82_CTR', 132_775_000, 'IND_83_CTR', 'enroute'],
+  ]);
+  assert.deepEqual(listPositions(facility(center([combined]))).map((p) => p.callsign), ['IND_83_CTR']);
+
+  const radios = (...frequencies) => [station('IND_83_CTR', ...frequencies.map((f) => tx(f, IND.lat, IND.lon)))];
+  const seen = (transceivers) => listPositions(facility(center([mirrored, second])), transceivers).map((p) => p.callsign);
+  assert.deepEqual(seen(radios(128_225_000, 132_775_000)), ['IND_83_CTR', 'IND_82_CTR']);
+  assert.deepEqual(seen(radios(128_225_000)), ['IND_83_CTR']);
+  assert.deepEqual(seen([]), ['IND_83_CTR']);
+
+  const approach = controller({ callsign: 'CVG_W_APP', facilityType: 'ApproachDeparture', frequency: 119_700_000, extraPositions: [mirrored] });
   assert.deepEqual(listPositions(facility(approach)).map((p) => p.callsign), ['CVG_W_APP', 'IND_E_APP']);
 });
 
