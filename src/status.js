@@ -6,9 +6,10 @@ const TYPE_ORDER = { Artcc: 0, Tracon: 1, Atct: 2 };
 const MINUTE = 60_000;
 
 class StatusBoard {
-  constructor({ plannedHours = 3, closingMinutes = 15, offlineMinutes = 30 } = {}) {
+  constructor({ plannedHours = 3, closingMinutes = 15, offlineMinutes = 30, reliefMinutes = closingMinutes } = {}) {
     this.plannedMs = plannedHours * 60 * MINUTE;
     this.closingMs = closingMinutes * MINUTE;
+    this.reliefMs = reliefMinutes * MINUTE;
     this.offlineMs = offlineMinutes * MINUTE;
     this.lastOnline = new Map(); // key -> { facility, lastSeen }
   }
@@ -31,6 +32,7 @@ class StatusBoard {
       // The whole facility only goes yellow when everyone on it is closing.
       for (const c of f.controllers) {
         c.closing = this.controllerClosing(c, f.key, bookings, now);
+        c.relief = this.controllerClosing(c, f.key, bookings, now, this.reliefMs);
         c.announcedEnd = parseClosing(c.info, now)?.at ?? null; // shown even before the closing window
         c.bookedUntil = positionBookedUntil(bookings, c.defaultCallsign ?? c.callsign, now); // wins over announcedEnd
       }
@@ -101,13 +103,13 @@ class StatusBoard {
   }
 
   /** Returns { at: Date|null, source: 'info'|'booking' } if this controller is closing soon, else null. */
-  controllerClosing(c, key, bookings, now) {
-    const announced = parseClosing(c.info, now);
-    if (announced && (!announced.at || announced.at - now <= this.closingMs)) return { ...announced, source: 'info' };
-
-    // Once the booking has ended, it says nothing more: the remarks (if any) take over, or no line at all.
+  controllerClosing(c, key, bookings, now, windowMs = this.closingMs) {
+    // While the booking runs it is what counts. Once it has ended, it says nothing more: the remarks (if any) take over, or no line at all.
     const end = currentBookingEnd(bookings, key, c.cid, now);
-    if (end && end > now && end - now <= this.closingMs) return { at: end, source: 'booking' };
+    if (end && end > now) return end - now <= windowMs ? { at: end, source: 'booking' } : null;
+
+    const announced = parseClosing(c.info, now);
+    if (announced && (!announced.at || announced.at - now <= windowMs)) return { ...announced, source: 'info' };
     return null;
   }
 
