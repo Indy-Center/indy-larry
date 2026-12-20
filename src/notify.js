@@ -242,7 +242,7 @@ class Notifications {
       if (!cid) console.error(`${type} request refused: ${who} has no VATSIM account linked to their Discord in identity.`);
       else console.error(`${type} request refused: ${who} is CID ${cid}, who isn't on a position in the feed.`);
       if (!cid) {
-        return this.reply(interaction, "I can't find a VATSIM account linked to your Discord account, so I can't tell which position you're on. Link Discord at https://id.flyindycenter.com, then try again in 10 minutes. If it's already linked, email the tech team at web@flyindycenter.com.");
+        return this.reply(interaction, "I can't find a VATSIM account linked to your Discord account, so I can't tell which position you're on. Link Discord at https://flyindycenter.com/profile, then try again in 10 minutes. If it's already linked, email the tech team at web@flyindycenter.com.");
       }
       return this.reply(interaction, `CID ${cid} doesn't appear to be online on a position, so ${what}. If you are online, email the tech team at web@flyindycenter.com.`);
     }
