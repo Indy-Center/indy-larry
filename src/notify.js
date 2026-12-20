@@ -217,17 +217,34 @@ class Notifications {
     return this.config.facilities?.() ?? this.facilities ?? [];
   }
 
+  /** Where a member is controlling: { cid, session }, or { failed: true } when their CID couldn't be looked up. */
+  async lookup(userId) {
+    if (!this.config.cidOf) return { cid: null, session: null };
+    try {
+      const cid = await this.config.cidOf(userId);
+      return { cid, session: sessionFor(cid, this.online()) };
+    } catch {
+      return { failed: true, cid: null, session: null };
+    }
+  }
+
   async session(userId) {
-    if (!this.config.cidOf) return null;
-    const cid = await this.config.cidOf(userId).catch(() => null);
-    return sessionFor(cid, this.online());
+    return (await this.lookup(userId)).session;
   }
 
   async openRequest(interaction, type) {
-    const session = await this.session(interaction.user.id);
+    const { failed, cid, session } = await this.lookup(interaction.user.id);
     if (!session && this.config.cidOf) {
       const what = type === 'break' ? 'there is nothing to request relief for' : "you can't request staffing";
-      return this.reply(interaction, `You don't appear to be online on a position, so ${what}. If you are online, email the tech team at web@flyindycenter.com.`);
+      // Logged, so the error channel shows it: the lookup's own failure is already logged by cidLookup.
+      const who = `${interaction.user.tag ?? interaction.user.username ?? 'member'} (<@${interaction.user.id}>)`;
+      if (failed) return this.reply(interaction, "I couldn't check which position you're on just now. Try again in a moment.");
+      if (!cid) console.error(`${type} request refused: ${who} has no VATSIM account linked to their Discord in identity.`);
+      else console.error(`${type} request refused: ${who} is CID ${cid}, who isn't on a position in the feed.`);
+      if (!cid) {
+        return this.reply(interaction, "I can't find a VATSIM account linked to your Discord account, so I can't tell which position you're on. Link Discord at https://flyindycenter.com/profile, then try again in 10 minutes. If it's already linked, email the tech team at web@flyindycenter.com.");
+      }
+      return this.reply(interaction, `CID ${cid} doesn't appear to be online on a position, so ${what}. If you are online, email the tech team at web@flyindycenter.com.`);
     }
     const index = this.config.positionIndex?.() ?? null;
     const options = type === 'staffing' && session ? staffingOptionsFor(index, session, this.online()) : [];
