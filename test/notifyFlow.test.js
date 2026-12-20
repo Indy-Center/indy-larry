@@ -104,3 +104,18 @@ test("cancelling Larry's own notice does not post it again", async () => {
   assert.equal(posted.length, 1);
   assert.deepEqual(notify.state.alerts, {});
 });
+
+test('a request button says why it can not find the presser on a position', async () => {
+  const cases = [
+    [async () => { throw new Error('timed out'); }, /couldn't check which position/],
+    [async () => null, /can't find a VATSIM account linked/],
+    [async () => '9', /CID 9 doesn't appear to be online/],
+  ];
+  for (const [cidOf, expected] of cases) {
+    const { notify } = setup({ cidOf });
+    notify.facilities = online(leaving());
+    const pressed = press('jo', 'panel');
+    await notify.openRequest(pressed, 'break');
+    assert.match(pressed.replies[0], expected);
+  }
+});

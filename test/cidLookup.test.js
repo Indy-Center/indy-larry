@@ -33,14 +33,14 @@ test('cidLookup remembers an unlinked account for ten minutes, then asks again',
   assert.equal(calls, 2);
 });
 
-test('cidLookup answers null, and asks again next time, when the Worker refuses or cannot be reached', async () => {
+test('cidLookup rejects, and asks again next time, when the Worker refuses or cannot be reached', async () => {
   let calls = 0;
   const refused = cidLookup({ workerUrl: 'https://larry.example', secret: 's', log: quiet, fetch: async () => (calls++, answer(null, 401)) });
-  assert.equal(await refused('1'), null);
-  assert.equal(await refused('1'), null);
+  await assert.rejects(refused('1'), /answered 401/);
+  await assert.rejects(refused('1'), /answered 401/);
   assert.equal(calls, 2);
   const down = cidLookup({ workerUrl: 'https://larry.example', secret: 's', log: quiet, fetch: async () => { throw new Error('network down'); } });
-  assert.equal(await down('1'), null);
+  await assert.rejects(down('1'), /network down/);
 });
 
 test('cidLookup gives up on a Worker that does not answer in time', async () => {
@@ -51,7 +51,7 @@ test('cidLookup gives up on a Worker that does not answer in time', async () => 
     timeoutMs: 20,
     fetch: (url, init) => new Promise((resolve, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason))),
   });
-  assert.equal(await lookup('1'), null);
+  await assert.rejects(lookup('1'), /no answer within 20 ms/);
 });
 
 test('discordLookup asks the Worker for the Discord account of a CID', async () => {
