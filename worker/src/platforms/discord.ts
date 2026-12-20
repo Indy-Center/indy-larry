@@ -370,6 +370,25 @@ export async function discordIdFor(env: RoleSyncEnv, cid: number, member: Member
   return holder && holder.cid !== cid ? null : { id: person.discordId, source: 'vatusa' };
 }
 
+/**
+ * The other way round, for larry's bot (POST /bot/cid): the CID a Discord account belongs to by the same
+ * rule. The identity link holder, else the one CID whose VATUSA Discord ID it is (the newest run's lists, else
+ * VATUSA's per-user lookup), unless the lists give it to more than one CID or that CID has linked a different
+ * account. Asks identity first, so a linked member costs one call. A lookup that fails throws.
+ */
+export async function cidForDiscord(env: RoleSyncEnv, discordId: string, member: Pick<MemberLookups, 'latestPeople'>): Promise<{ cid: number; source: DiscordRef['source'] } | null> {
+  const holder = await findByDiscordId(env, discordId);
+  if (holder) return { cid: holder.cid, source: 'linked' };
+  const latest = await member.latestPeople();
+  const matches = latest?.filter((candidate) => candidate.discordId === discordId) ?? [];
+  if (matches.length > 1) return null;
+  const person = matches[0] ?? (await lookupVatusa(env.KV, { discordId }));
+  if (!person) return null;
+  const user = await getUser(env, person.cid);
+  if (user?.discordId && user.discordId !== discordId) return null;
+  return { cid: person.cid, source: 'vatusa' };
+}
+
 /** The Discord IDs VATUSA's lists give to more than one CID. */
 function sharedDiscordIds(people: VatusaPerson[]): Set<string> {
   const owners = new Map<string, Set<number>>();

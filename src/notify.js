@@ -239,7 +239,7 @@ class Notifications {
       // Logged, so the error channel shows it: the lookup's own failure is already logged by cidLookup.
       const who = `${interaction.user.tag ?? interaction.user.username ?? 'member'} (<@${interaction.user.id}>)`;
       if (failed) return this.reply(interaction, "I couldn't check which position you're on just now. Try again in a moment.");
-      if (!cid) console.error(`${type} request refused: ${who} has no VATSIM account linked to their Discord in identity.`);
+      if (!cid) console.error(`${type} request refused: ${who} has no VATSIM account linked to their Discord, in identity or on VATUSA.`);
       else console.error(`${type} request refused: ${who} is CID ${cid}, who isn't on a position in the feed.`);
       if (!cid) {
         return this.reply(interaction, "I can't find a VATSIM account linked to your Discord account, so I can't tell which position you're on. Link Discord at https://flyindycenter.com/profile, then try again in 10 minutes. If it's already linked, email the tech team at web@flyindycenter.com.");
